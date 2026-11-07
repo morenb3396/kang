@@ -13,12 +13,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import xyz.mpv.rex.security.CredentialStore
+import java.io.InputStream
 
 /**
  * Repository for managing network connections and file browsing
  */
 class NetworkRepository(
   private val dao: NetworkConnectionDao,
+  private val credentialStore: CredentialStore,
 ) {
   // Active network clients
   private val activeClients = ConcurrentHashMap<Long, NetworkClient>()
@@ -35,12 +38,12 @@ class NetworkRepository(
   /**
    * Get connections that should auto-connect on launch
    */
-  suspend fun getAutoConnectConnections(): List<NetworkConnection> = dao.getAutoConnectConnections()
+  suspend fun getAutoConnectConnections(): List<NetworkConnection> = dao.getAutoConnectConnections().map(::withCredential)
 
   /**
    * Get a connection by ID
    */
-  suspend fun getConnectionById(id: Long): NetworkConnection? = dao.getConnectionById(id)
+  suspend fun getConnectionById(id: Long): NetworkConnection? = dao.getConnectionById(id)?.let(::withCredential)
 
   /**
    * Find the saved SMB connection that owns `smb://[host]/[share]/…`, or null if none is saved.
@@ -68,11 +71,11 @@ class NetworkRepository(
         normalizeHost(it.host).equals(cleanHost, ignoreCase = true)
     }
 
-    return smbConnections.firstOrNull {
+    return (smbConnections.firstOrNull {
       it.path.trim('/').equals(cleanShare, ignoreCase = true)
     } ?: smbConnections.firstOrNull {
       it.path.trim('/').isEmpty()
-    }?.copy(path = cleanShare)
+    }?.copy(path = cleanShare))?.let(::withCredential)
   }
 
   /**
@@ -93,13 +96,23 @@ class NetworkRepository(
   /**
    * Add a new connection
    */
-  suspend fun addConnection(connection: NetworkConnection): Long = dao.insert(connection.trimmed())
+  suspend fun addConnection(connection: NetworkConnection): Long {
+    val password = connection.password.toCharArray()
+    val id = dao.insert(connection.trimmed().copy(password = ""))
+    if (!connection.isAnonymous && password.isNotEmpty()) credentialStore.put(id, password)
+    return id
+  }
 
   /**
    * Update an existing connection
    */
   suspend fun updateConnection(connection: NetworkConnection) {
-    dao.update(connection.trimmed())
+    if (connection.isAnonymous) {
+      credentialStore.remove(connection.id)
+    } else if (connection.password.isNotEmpty()) {
+      credentialStore.put(connection.id, connection.password.toCharArray())
+    }
+    dao.update(connection.trimmed().copy(password = ""))
     // Disconnect and remove cached client if it exists
     // This ensures the next connection uses the updated credentials
     activeClients[connection.id]?.let { client ->
@@ -125,6 +138,7 @@ class NetworkRepository(
    * Delete a connection
    */
   suspend fun deleteConnection(connection: NetworkConnection) {
+    credentialStore.remove(connection.id)
     dao.delete(connection)
     // Clean up connection status
     _connectionStatuses.value -= connection.id
@@ -143,6 +157,7 @@ class NetworkRepository(
    * Connect to a network share
    */
   suspend fun connect(connection: NetworkConnection): Result<Unit> {
+    val securedConnection = withCredential(connection)
     // Update status to connecting
     updateConnectionStatus(
       connection.id,
@@ -154,7 +169,7 @@ class NetworkRepository(
 
     return try {
       // Create client for this connection
-      val client = NetworkClientFactory.createClient(connection)
+      val client = NetworkClientFactory.createClient(securedConnection)
 
       // Attempt to connect
       client.connect().onSuccess {
@@ -259,7 +274,7 @@ class NetworkRepository(
         val latestConnection = dbConnection?.copy(
           path = connection.path.takeIf { it.isNotBlank() && it != "/" } ?: dbConnection.path,
           port = connection.port.takeIf { it > 0 } ?: dbConnection.port,
-        ) ?: connection
+        )?.let(::withCredential) ?: withCredential(connection)
 
         // Check if we have an active client
         val existingClient = activeClients[connection.id]
@@ -288,6 +303,16 @@ class NetworkRepository(
    */
   fun getActiveClient(connectionId: Long): NetworkClient? = activeClients[connectionId]
 
+  /** Opens a read-only remote stream; callers own and must close the returned stream. */
+  suspend fun openFile(connection: NetworkConnection, path: String): Result<InputStream> = runCatching {
+    if (activeClients[connection.id] == null) {
+      val parent = path.substringBeforeLast('/', "")
+      listFiles(connection, parent).getOrThrow()
+    }
+    activeClients[connection.id]?.getFileStream(path)?.getOrThrow()
+      ?: error("服务器连接不可用")
+  }
+
   /**
    * Check if a connection is active
    */
@@ -308,10 +333,22 @@ class NetworkRepository(
     _connectionStatuses.value = emptyMap()
   }
 
+  /** One-time hardening for databases created by upstream REX versions. */
+  suspend fun migrateLegacyCredentials() {
+    dao.getAllConnectionsList().filter { it.password.isNotEmpty() }.forEach { connection ->
+      if (!connection.isAnonymous) credentialStore.put(connection.id, connection.password.toCharArray())
+      dao.update(connection.copy(password = ""))
+    }
+  }
+
   private fun updateConnectionStatus(
     connectionId: Long,
     status: ConnectionStatus,
   ) {
     _connectionStatuses.value += (connectionId to status)
   }
+
+  private fun withCredential(connection: NetworkConnection): NetworkConnection =
+    if (connection.isAnonymous) connection.copy(password = "")
+    else connection.copy(password = connection.password.ifEmpty { credentialStore.get(connection.id) })
 }

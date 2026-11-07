@@ -21,7 +21,17 @@ data class NetworkConnection(
   val lastConnected: Long = 0,
   val autoConnect: Boolean = false,
   val useHttps: Boolean = false,  // For WebDAV: use HTTPS instead of HTTP
+  val domain: String = "",
+  val authMode: SmbAuthMode = if (isAnonymous) SmbAuthMode.GUEST else SmbAuthMode.PASSWORD,
+  val scanRootsJson: String = "[]",
+  val allowSmb1: Boolean = false,
 )
+
+enum class SmbAuthMode {
+  PASSWORD,
+  DOMAIN,
+  GUEST,
+}
 
 /**
  * Supported network protocols

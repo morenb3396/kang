@@ -8,6 +8,8 @@
 .externalNativeBuild
 .cxx
 local.properties
+.android-sdk/
+.kotlin/
 app/release
 MERGE_RULES.md
 KeyStore.jks

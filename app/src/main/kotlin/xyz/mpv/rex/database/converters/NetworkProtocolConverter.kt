@@ -2,6 +2,7 @@ package xyz.mpv.rex.database.converters
 
 import androidx.room.TypeConverter
 import xyz.mpv.rex.domain.network.NetworkProtocol
+import xyz.mpv.rex.domain.network.SmbAuthMode
 
 /**
  * Type converter for NetworkProtocol enum

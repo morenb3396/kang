@@ -1,6 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name" translatable="false">REX Player</string>
-    <string name="author_name" translatable="false">Sakhawat</string>
+    <string name="app_name" translatable="false">kang</string>
+    <string name="author_name" translatable="false">kang contributors</string>
 
     <string name="generic_reset">Reset</string>
     <string name="generic_share">Share</string>
@@ -1132,19 +1132,19 @@
     <string name="allow_access">ALLOW ACCESS</string>
     <string name="why_do_i_see_this">Why do I see this?</string>
     <string name="why_this_permission_is_needed">Why this permission is needed</string>
-    <string name="permission_explanation_playstore_intro">mpvRex needs access to your video files to provide its core functionality as a media player.</string>
+    <string name="permission_explanation_playstore_intro">kang 需要读取设备中的视频文件，才能提供本地媒体播放功能。</string>
     <string name="permission_used_exclusively_for">The permission is used exclusively for:</string>
     <string name="permission_usage_bullet_list">• Discovering and displaying your video files\n• Playing media content\n• Loading subtitle files</string>
-    <string name="permission_explanation_standard_intro">mpvRex has always required storage access permission as it\'s essential for the app to find all media and subtitle files on your device, including the ones that are not supported by the system.</string>
+    <string name="permission_explanation_standard_intro">kang 需要存储访问权限，以查找设备中的媒体与字幕文件，包括系统媒体库未收录的文件。</string>
     <string name="permission_security_policy_change">However, due to a change in security policy, apps built for Android 11 and above now require additional permission to continue accessing the same.</string>
     <string name="permission_privacy_assurance_standard">Please know that this permission is only used for the auto-discovery of media/subtitle files on your device and will not allow us to access the private data files stored by other apps in any way.</string>
-    <string name="opensource_github_notice">mpvRex is an open source project. You can review the source code and verify how permissions are used by visiting our GitHub repository at:</string>
+    <string name="opensource_github_notice">kang 基于开源的 REX Player 修改。你可以在以下 GitHub 仓库查看上游源代码与权限用途：</string>
     <string name="privacy_assurance_final">Be rest assured, your privacy is our utmost priority, and we neither access your files for other purposes nor transfer or store them to our servers. They remain safe on your device.</string>
     
-    <string name="permission_required_photos_videos">mpvRex requires \"Photos and videos\" permission to access and play your video files stored on your device.</string>
-    <string name="permission_required_storage">mpvRex requires \"Storage\" permission to access and play your media files stored on your device.</string>
-    <string name="permission_required_all_files">mpvRex requires \"All file access\" permission to discover media and subtitles on your device due to a change in security policy in Android 11 and later versions.</string>
-    <string name="permission_settings_unavailable">Could not open the system settings on this device. Please grant \"All files access\" for REX Player manually in Settings → Apps.</string>
+    <string name="permission_required_photos_videos">kang 需要“照片和视频”权限来读取并播放设备中的视频文件。</string>
+    <string name="permission_required_storage">kang 需要“存储”权限来读取并播放设备中的媒体文件。</string>
+    <string name="permission_required_all_files">在 Android 11 及以上版本中，kang 需要“所有文件访问权限”才能发现设备中的媒体与字幕。</string>
+    <string name="permission_settings_unavailable">无法打开系统设置，请在“设置 → 应用”中手动授予 kang“所有文件访问权限”。</string>
     <string name="permission_explanation_tiramisu_plus">On Android 13 and above, this permission allows the app to read video files from your device\'s storage, including Downloads, Movies, and DCIM folders.</string>
     <string name="permission_explanation_pre_tiramisu">This permission allows the app to read media files from your device\'s storage to play videos and audio.</string>
 
@@ -1467,12 +1467,12 @@
     <string name="pref_appearance_language_title">App Language</string>
     <string name="pref_appearance_language_summary">Change the display language of the app</string>
 
-    <string name="welcome_title">Welcome to mpvRex</string>
+    <string name="welcome_title">欢迎使用 kang</string>
     <string name="welcome_subtitle">Your modern, powerful, and customizable media player.</string>
     <string name="welcome_language_section_title">Preferred Language</string>
     <string name="welcome_language_section_desc">Select your display language</string>
     <string name="storage_access_granted">Storage Access Granted</string>
-    <string name="storage_access_granted_desc">Permission is granted. mpvRex is ready to discover and play your media.</string>
+    <string name="storage_access_granted_desc">权限已授予，kang 可以查找并播放你的媒体。</string>
     <string name="welcome_grant_permission">Grant Permission</string>
     <string name="welcome_get_started">Get Started</string>
     <string name="welcome_skip_permission">Continue without storage access</string>
@@ -1567,7 +1567,7 @@
     <string name="web_share_require_token_enabled_desc">Requires ?t= token to view files</string>
     <string name="web_share_require_token_disabled_desc">Open access (fast &amp; easy)</string>
     <string name="web_share_received_title">Received (%1$d)</string>
-    <string name="web_share_received_path">Download/REX Player</string>
+    <string name="web_share_received_path">Download/kang</string>
     <string name="web_share_copy_link">Copy Link</string>
     <string name="web_share_link_copied">Link copied to clipboard</string>
     <string name="web_share_no_network">Turn on Hotspot or connect to Wi-Fi to share</string>

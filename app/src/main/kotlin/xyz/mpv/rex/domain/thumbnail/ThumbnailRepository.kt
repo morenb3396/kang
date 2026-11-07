@@ -29,7 +29,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.Collections
@@ -47,8 +46,8 @@ class ThumbnailRepository(
   private val diskCacheDimension = 1024
   private val diskJpegQuality = 100
   private val memoryCache: LruCache<String, Bitmap>
-  private val networkDiskDir: File = File(context.filesDir, "thumbnails/network").apply { mkdirs() }
-  private val localDiskDir: File  = File(context.filesDir, "thumbnails/local").apply  { mkdirs() }
+  private val networkDiskDir: File = File(context.filesDir, "thumbnails/network")
+  private val localDiskDir: File  = File(context.filesDir, "thumbnails/local")
   private class ProxyRequest(
     val deferred: Deferred<Bitmap?>,
     var refCount: Int = 1,
@@ -112,10 +111,8 @@ class ThumbnailRepository(
         ): Int = value.byteCount / 1024
       }
       runCatching {
-        File(context.filesDir, "thumbnails")
-        .listFiles()
-        ?.filter { it.isFile && it.name.endsWith(".jpg") }
-        ?.forEach { it.delete() }
+        // Kang keeps thumbnails in memory only. Remove cache left by an older REX install.
+        File(context.filesDir, "thumbnails").deleteRecursively()
       }
   }
 
@@ -570,20 +567,7 @@ class ThumbnailRepository(
     targetDimension: Int = diskCacheDimension,
     forceFirstFrame: Boolean = false,
   ): Bitmap? {
-    val diskFile = File(diskDirFor(video), keyToFileName(diskKey(video, forceFirstFrame)))
-    if (!diskFile.exists()) {
-      if (!isNetworkUrl(video.path) && video.duration > 0L) {
-        val altFile = File(diskDirFor(video), keyToFileName(diskKey(video.copy(duration = 0L), forceFirstFrame)))
-        if (altFile.exists()) {
-          android.util.Log.d("ThumbnailRepository", "Disk cache HIT (zero duration fallback): ${altFile.name} for ${video.displayName}")
-          return decodeFileSafely(altFile.absolutePath, targetDimension)
-        }
-      }
-      android.util.Log.d("ThumbnailRepository", "Disk cache MISS: ${diskFile.name} for ${video.displayName}")
-      return null
-    }
-    android.util.Log.d("ThumbnailRepository", "Disk cache HIT: ${diskFile.name} for ${video.displayName}")
-    return decodeFileSafely(diskFile.absolutePath, targetDimension)
+    return null
   }
 
   private fun writeToDisk(
@@ -591,16 +575,7 @@ class ThumbnailRepository(
     bitmap: Bitmap,
     forceFirstFrame: Boolean = false,
   ) {
-    val diskFile = File(diskDirFor(video), keyToFileName(diskKey(video, forceFirstFrame)))
-    runCatching {
-      FileOutputStream(diskFile).use { out ->
-        bitmap.compress(Bitmap.CompressFormat.JPEG, diskJpegQuality, out)
-        out.flush()
-      }
-      android.util.Log.d("ThumbnailRepository", "Disk cache written: ${diskFile.name} for ${video.displayName}")
-    }.onFailure { e ->
-      android.util.Log.e("ThumbnailRepository", "writeToDisk FAILED for ${video.displayName}", e)
-    }
+    // Intentionally memory-only for Kang privacy. Do not persist frames or image previews.
   }
   
   private fun decodeFileSafely(filePath: String, targetDimension: Int): Bitmap? {
@@ -1113,7 +1088,7 @@ class ThumbnailRepository(
 /**
  * Resolves network video thumbnails via a localized proxy stream.
  * 
- * Strategy: MemCache -> DiskCache -> Proxy Extraction -> Cache/Fail.
+ * Strategy: MemCache -> Proxy Extraction -> Cache/Fail.
  * Bypasses network extraction limits by registering a temporary [NetworkStreamingProxy] 
  * stream and feeding a mocked localhost URI to standard extractors. Guarantees proxy cleanup.
  */
@@ -1132,19 +1107,6 @@ class ThumbnailRepository(
 
     synchronized(memoryCache) { memoryCache.get(videoKey) }?.let { return@withContext it }
 
-    val connectionDiskDir = File(networkDiskDir, connection.id.toString())
-    val diskKey = networkProxyThumbnailDiskKey(connection.id, path)
-    val diskFile = File(connectionDiskDir, keyToFileName(diskKey))
-    if (diskFile.exists()) {
-      decodeFileSafely(diskFile.absolutePath, dimension)?.let { bitmap ->
-        synchronized(memoryCache) {
-          memoryCache.put(videoKey, bitmap)
-          networkMemoryKeys.add(videoKey)
-        }
-        return@withContext bitmap
-      }
-    }
-
     val deferred: Deferred<Bitmap?>
     synchronized(ongoingProxyOperations) {
       val existing = ongoingProxyOperations[videoKey]
@@ -1157,15 +1119,6 @@ class ThumbnailRepository(
             proxyThumbnailSemaphore.withPermit {
               coroutineContext.ensureActive()
               synchronized(memoryCache) { memoryCache.get(videoKey) }?.let { return@withPermit it }
-              if (diskFile.exists()) {
-                decodeFileSafely(diskFile.absolutePath, dimension)?.let { bitmap ->
-                  synchronized(memoryCache) {
-                    memoryCache.put(videoKey, bitmap)
-                    networkMemoryKeys.add(videoKey)
-                  }
-                  return@withPermit bitmap
-                }
-              }
               if (isNetworkThumbnailFailed(connection.id, path)) return@withPermit null
 
               coroutineContext.ensureActive()
@@ -1250,12 +1203,6 @@ class ThumbnailRepository(
                 synchronized(memoryCache) {
                   memoryCache.put(videoKey, bitmap)
                   networkMemoryKeys.add(videoKey)
-                }
-                runCatching {
-                  connectionDiskDir.mkdirs()
-                  FileOutputStream(diskFile).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, diskJpegQuality, out)
-                  }
                 }
               } else {
                 markNetworkThumbnailFailed(connection.id, path)

@@ -228,7 +228,7 @@ class WebShareServer(
   private fun handleUpload(session: IHTTPSession): Response {
     return try {
       val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-      val rexPlayerDir = File(downloadsDir, "REX Player")
+      val rexPlayerDir = File(downloadsDir, "kang")
       if (!rexPlayerDir.exists()) {
         rexPlayerDir.mkdirs()
       }

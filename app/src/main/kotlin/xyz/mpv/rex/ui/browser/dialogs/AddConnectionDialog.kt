@@ -37,6 +37,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkProtocol
+import xyz.mpv.rex.domain.network.SmbAuthMode
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,6 +61,9 @@ fun AddConnectionSheet(
   var path by remember { mutableStateOf("/") }
   var isAnonymous by remember { mutableStateOf(false) }
   var useHttps by remember { mutableStateOf(false) }
+  var domain by remember { mutableStateOf("") }
+  var scanRoots by remember { mutableStateOf("") }
+  var allowSmb1 by remember { mutableStateOf(false) }
   var passwordVisible by remember { mutableStateOf(false) }
   var protocolMenuExpanded by remember { mutableStateOf(false) }
 
@@ -76,6 +83,17 @@ fun AddConnectionSheet(
         path = path.ifBlank { "/" },
         isAnonymous = isAnonymous,
         useHttps = useHttps,
+        domain = domain.trim(),
+        authMode = when {
+          isAnonymous -> SmbAuthMode.GUEST
+          domain.isNotBlank() -> SmbAuthMode.DOMAIN
+          else -> SmbAuthMode.PASSWORD
+        },
+        scanRootsJson = Json.encodeToString(
+          ListSerializer(String.serializer()),
+          scanRoots.lines().map(String::trim).filter(String::isNotBlank),
+        ),
+        allowSmb1 = allowSmb1,
       )
     onSave(connection)
   }
@@ -193,6 +211,35 @@ fun AddConnectionSheet(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(stringResource(R.string.anonymous_guest_access))
+      }
+
+      if (protocol == NetworkProtocol.SMB && !isAnonymous) {
+        OutlinedTextField(
+          value = domain,
+          onValueChange = { domain = it },
+          label = { Text("域 / 工作组（可选）") },
+          modifier = Modifier.fillMaxWidth(),
+          singleLine = true,
+        )
+      }
+
+      if (protocol == NetworkProtocol.SMB) {
+        OutlinedTextField(
+          value = scanRoots,
+          onValueChange = { scanRoots = it },
+          label = { Text("扫描目录（每行一个，共享内相对路径）") },
+          supportingText = { Text("留空表示共享根目录；扫描只会在收藏页手动启动") },
+          modifier = Modifier.fillMaxWidth(),
+          minLines = 2,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+          Checkbox(checked = allowSmb1, onCheckedChange = { allowSmb1 = it })
+          Spacer(modifier = Modifier.width(8.dp))
+          Column {
+            Text("允许不安全的 SMB1")
+            Text("仅用于无法升级的旧设备；默认只协商 SMB2/3", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+          }
+        }
       }
       
       // HTTPS checkbox (only for WebDAV)

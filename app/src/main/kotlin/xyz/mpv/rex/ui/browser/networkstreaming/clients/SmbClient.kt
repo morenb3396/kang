@@ -4,6 +4,7 @@ import android.net.Uri
 import android.util.Log
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkFile
+import xyz.mpv.rex.domain.network.SmbAuthMode
 import xyz.mpv.rex.utils.storage.FileTypeUtils
 import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.msfscc.fileinformation.FileIdBothDirectoryInformation
@@ -123,10 +124,10 @@ class SmbClient(connection: NetworkConnection) : BaseNetworkClient(connection) {
 
         smbConnection = smbClient?.connect(resolvedHostIp, connection.port)
         
-        val authContext = if (connection.isAnonymous) {
+        val authContext = if (connection.isAnonymous || connection.authMode == SmbAuthMode.GUEST) {
             AuthenticationContext.anonymous()
         } else {
-            AuthenticationContext(connection.username, connection.password.toCharArray(), "")
+            AuthenticationContext(connection.username, connection.password.toCharArray(), connection.domain)
         }
 
         session = smbConnection?.authenticate(authContext)

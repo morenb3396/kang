@@ -11,6 +11,7 @@ import xyz.mpv.rex.preferences.DecoderPreferences
 import xyz.mpv.rex.preferences.FoldersPreferences
 import xyz.mpv.rex.preferences.GesturePreferences
 import xyz.mpv.rex.preferences.PlayerPreferences
+import xyz.mpv.rex.preferences.PrivacyPreferences
 import xyz.mpv.rex.preferences.SettingsManager
 import xyz.mpv.rex.preferences.SubtitlesPreferences
 import xyz.mpv.rex.preferences.UiPreferences
@@ -31,6 +32,7 @@ val PreferencesModule =
 
     single { AppearancePreferences(get()) }
     singleOf(::PlayerPreferences)
+    singleOf(::PrivacyPreferences)
     singleOf(::GesturePreferences)
     singleOf(::DecoderPreferences)
     singleOf(::SubtitlesPreferences)

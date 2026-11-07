@@ -6,7 +6,7 @@ import xyz.mpv.rex.domain.network.NetworkProtocol
 object NetworkClientFactory {
   fun createClient(connection: NetworkConnection): NetworkClient =
     when (connection.protocol) {
-      NetworkProtocol.SMB -> SmbClient(connection)
+      NetworkProtocol.SMB -> SmbNegotiatingClient(connection)
       NetworkProtocol.FTP -> FtpClient(connection)
       NetworkProtocol.WEBDAV -> WebDavClient(connection)
     }

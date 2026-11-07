@@ -8,7 +8,7 @@ import xyz.mpv.rex.domain.network.NetworkProtocol
 class NetworkClientFactoryTest {
 
   @Test
-  fun createClient_smbProtocol_returnsSmbClient() {
+  fun createClient_smbProtocol_returnsNegotiatingSmbClient() {
     val connection = NetworkConnection(
       id = 1,
       name = "Test SMB",
@@ -19,7 +19,7 @@ class NetworkClientFactoryTest {
 
     val client = NetworkClientFactory.createClient(connection)
 
-    assertTrue(client is SmbClient)
+    assertTrue(client is SmbNegotiatingClient)
   }
 
   @Test

@@ -153,7 +153,7 @@ class WebShareService : Service() {
 
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.drawable.baseline_share_24)
-      .setContentTitle("REX Player Web Share")
+      .setContentTitle("kang 网页共享")
       .setContentText(contentText)
       .setSubText(subText)
       .setOngoing(true)

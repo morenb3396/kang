@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import xyz.mpv.rex.database.repository.VideoMetadataCacheRepository
 import xyz.mpv.rex.database.repository.HybridMediaIndexRepository
+import xyz.mpv.rex.repository.NetworkRepository
 import xyz.mpv.rex.di.DatabaseModule
 import xyz.mpv.rex.di.FileManagerModule
 import xyz.mpv.rex.di.PreferencesModule
@@ -37,6 +38,7 @@ class App : Application() {
   private val metadataCache: VideoMetadataCacheRepository by inject()
   private val hybridMediaIndex: HybridMediaIndexRepository by inject()
   private val advancedPreferences: xyz.mpv.rex.preferences.AdvancedPreferences by inject()
+  private val networkRepository: NetworkRepository by inject()
   private val mediaStoreInvalidations = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
   private val rootInvalidations = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
@@ -69,6 +71,9 @@ class App : Application() {
 
     applicationScope.launch {
       runCatching { hybridMediaIndex.ensureFresh() }
+    }
+    applicationScope.launch {
+      runCatching { networkRepository.migrateLegacyCredentials() }
     }
     applicationScope.launch {
       mediaStoreInvalidations

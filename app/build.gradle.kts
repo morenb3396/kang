@@ -14,7 +14,7 @@ android {
   compileSdk = 36
 
   defaultConfig {
-    applicationId = "xyz.mpv.rex"
+    applicationId = "com.kang.player"
     minSdk = 26
     targetSdk = 36
     versionCode = 217
@@ -27,7 +27,7 @@ android {
     buildConfigField("String", "GIT_SHA", "\"${getCommitSha()}\"")
     buildConfigField("int", "GIT_COUNT", getCommitCount())
     // Enable update feature by default
-    buildConfigField("boolean", "ENABLE_UPDATE_FEATURE", "true")
+    buildConfigField("boolean", "ENABLE_UPDATE_FEATURE", "false")
     buildConfigField("boolean", "SCOPED_STORAGE_ONLY", "false")
     buildConfigField("boolean", "IS_PREVIEW", "false")
   }
@@ -122,6 +122,7 @@ android {
   @Suppress("UnstableApiUsage")
   androidResources {
     generateLocaleConfig = true
+    localeFilters += listOf("zh-rCN")
   }
 }
 
@@ -177,6 +178,7 @@ dependencies {
   debugImplementation(libs.androidx.ui.tooling)
   implementation(libs.bundles.compose.navigation3)
   implementation(libs.androidx.appcompat)
+  implementation(libs.androidx.biometric)
   implementation(libs.androidx.compose.constraintlayout)
   implementation("androidx.preference:preference-ktx:1.2.1")
   implementation("androidx.constraintlayout:constraintlayout:2.2.0")
@@ -210,6 +212,7 @@ dependencies {
 
   // Network protocol libraries
   implementation(libs.smbj)
+  implementation(libs.jcifs)
   implementation(libs.commons.net)
   implementation(libs.sardine.android) {
     exclude(group = "xpp3", module = "xpp3")

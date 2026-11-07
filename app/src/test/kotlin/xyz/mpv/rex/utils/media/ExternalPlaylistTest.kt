@@ -15,6 +15,7 @@ import xyz.mpv.rex.database.dao.NetworkConnectionDao
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkProtocol
 import xyz.mpv.rex.repository.NetworkRepository
+import xyz.mpv.rex.security.CredentialStore
 
 class ExternalPlaylistTest {
 
@@ -113,7 +114,7 @@ class ExternalPlaylistTest {
     assertNotNull(smbPath)
 
     val dao = mockk<NetworkConnectionDao>()
-    val repository = NetworkRepository(dao)
+    val repository = NetworkRepository(dao, mockk<CredentialStore>(relaxed = true))
     every { runBlocking { dao.getAllConnectionsList() } } returns emptyList()
 
     val connection = FolderPlaylistOps.resolveNetworkConnection(smbPath!!, repository)
@@ -126,7 +127,7 @@ class ExternalPlaylistTest {
   @Test
   fun `findSmbConnection matches case-insensitively and root connections to shares`() = runBlocking {
     val dao = mockk<NetworkConnectionDao>()
-    val repository = NetworkRepository(dao)
+    val repository = NetworkRepository(dao, mockk<CredentialStore>(relaxed = true))
 
     val rootConnection = NetworkConnection(
       id = 10,
@@ -150,7 +151,7 @@ class ExternalPlaylistTest {
   @Test
   fun `findSmbConnection matches IPv6 bracketed hosts`() = runBlocking {
     val dao = mockk<NetworkConnectionDao>()
-    val repository = NetworkRepository(dao)
+    val repository = NetworkRepository(dao, mockk<CredentialStore>(relaxed = true))
 
     val ipv6Connection = NetworkConnection(
       id = 20,

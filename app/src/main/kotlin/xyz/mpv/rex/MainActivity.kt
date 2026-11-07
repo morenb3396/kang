@@ -8,6 +8,10 @@ import androidx.activity.compose.BackHandler
 import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricPrompt
+import androidx.biometric.BiometricManager
+import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -39,6 +43,7 @@ import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import xyz.mpv.rex.preferences.AppearancePreferences
+import xyz.mpv.rex.preferences.PrivacyPreferences
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.presentation.Screen
 import xyz.mpv.rex.repository.NetworkRepository
@@ -76,10 +81,12 @@ val LocalUpdateViewModel = staticCompositionLocalOf<UpdateViewModel?> { null }
 /**
  * Main entry point for the application
  */
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
   private val appearancePreferences by inject<AppearancePreferences>()
   private val networkRepository by inject<NetworkRepository>()
   private val miniPlayerStateManager by inject<MiniPlayerStateManager>()
+  private val privacyPreferences by inject<PrivacyPreferences>()
+  private val privacyUnlocked = MutableStateFlow(false)
   
   // Create a coroutine scope tied to the activity lifecycle
   private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -109,6 +116,16 @@ class MainActivity : ComponentActivity() {
       val dark by appearancePreferences.darkMode.collectAsState()
       val isSystemInDarkTheme = isSystemInDarkTheme()
       val isDarkMode = dark == DarkMode.Dark || (dark == DarkMode.System && isSystemInDarkTheme)
+      val privacyEnabled by privacyPreferences.enabled.collectAsState()
+      val biometricLock by privacyPreferences.biometricLock.collectAsState()
+      val unlocked by privacyUnlocked.collectAsState()
+      LaunchedEffect(privacyEnabled) {
+        if (privacyEnabled) {
+          window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+          window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+      }
       enableEdgeToEdge(
         SystemBarStyle.auto(
           lightScrim = Color.White.toArgb(),
@@ -123,10 +140,48 @@ class MainActivity : ComponentActivity() {
 
       MpvexTheme {
         Surface {
-          Navigator()
+          if (biometricLock && !unlocked) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+              androidx.compose.material3.Text("kang 已锁定")
+            }
+          } else {
+            Navigator()
+          }
         }
       }
     }
+  }
+
+  override fun onStart() {
+    super.onStart()
+    if (privacyPreferences.biometricLock.get() && !privacyUnlocked.value) authenticatePrivacyLock()
+    else privacyUnlocked.value = true
+  }
+
+  override fun onStop() {
+    if (privacyPreferences.biometricLock.get()) privacyUnlocked.value = false
+    super.onStop()
+  }
+
+  private fun authenticatePrivacyLock() {
+    val prompt = BiometricPrompt(
+      this,
+      androidx.core.content.ContextCompat.getMainExecutor(this),
+      object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          privacyUnlocked.value = true
+        }
+      },
+    )
+    val info = BiometricPrompt.PromptInfo.Builder()
+      .setTitle("解锁 kang")
+      .setSubtitle("验证身份后查看你的媒体库")
+      .setAllowedAuthenticators(
+        BiometricManager.Authenticators.BIOMETRIC_WEAK or
+          BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+      )
+      .build()
+    prompt.authenticate(info)
   }
 
   override fun onDestroy() {

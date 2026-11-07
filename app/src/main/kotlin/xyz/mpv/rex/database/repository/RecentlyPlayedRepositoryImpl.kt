@@ -4,9 +4,11 @@ import xyz.mpv.rex.database.dao.RecentlyPlayedDao
 import xyz.mpv.rex.database.entities.RecentlyPlayedEntity
 import xyz.mpv.rex.domain.recentlyplayed.repository.RecentlyPlayedRepository
 import kotlinx.coroutines.flow.Flow
+import xyz.mpv.rex.preferences.PrivacyPreferences
 
 class RecentlyPlayedRepositoryImpl(
   private val recentlyPlayedDao: RecentlyPlayedDao,
+  private val privacyPreferences: PrivacyPreferences,
 ) : RecentlyPlayedRepository {
   override suspend fun addRecentlyPlayed(
     filePath: String,
@@ -22,6 +24,7 @@ class RecentlyPlayedRepositoryImpl(
     artist: String,
     album: String,
   ) {
+    if (!privacyPreferences.keepHistory.get()) return
     // Check if there's an existing entry for this file
     val existingEntry = recentlyPlayedDao.getByFilePath(filePath)
     

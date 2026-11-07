@@ -7,6 +7,7 @@ import xyz.mpv.rex.utils.storage.FileTypeUtils
 import xyz.mpv.rex.ui.browser.networkstreaming.clients.NetworkClient
 import xyz.mpv.rex.ui.browser.networkstreaming.clients.NetworkClientFactory
 import xyz.mpv.rex.ui.browser.networkstreaming.clients.SmbClient
+import xyz.mpv.rex.ui.browser.networkstreaming.clients.SmbNegotiatingClient
 import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2ShareAccess
@@ -305,10 +306,7 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
             if (!streamInfo.client.isConnected()) {
               streamInfo.client.connect().getOrThrow()
             }
-            val ftpClient =
-              streamInfo.client as? xyz.mpv.rex.ui.browser.networkstreaming.clients.FtpClient
-            val sizeResult = ftpClient?.getFileSize(streamInfo.filePath)
-            sizeResult?.getOrNull() ?: -1L
+            streamInfo.client.getFileSize(streamInfo.filePath).getOrNull() ?: -1L
           }
         }
       } catch (e: Exception) {
@@ -520,21 +518,26 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
   ): InputStream? {
     return runBlocking {
       try {
-        when (streamInfo.client) {
+        val negotiatedStream = if (streamInfo.client is SmbNegotiatingClient) {
+          streamInfo.copy(client = streamInfo.client.activeClient())
+        } else {
+          streamInfo
+        }
+        when (negotiatedStream.client) {
           is xyz.mpv.rex.ui.browser.networkstreaming.clients.SmbClient -> {
-            getStreamWithOffsetSMB(streamInfo, offset, contentLength)
+            getStreamWithOffsetSMB(negotiatedStream, offset, contentLength)
           }
 
           is xyz.mpv.rex.ui.browser.networkstreaming.clients.FtpClient -> {
-            getStreamWithOffsetFTP(streamInfo, offset)
+            getStreamWithOffsetFTP(negotiatedStream, offset)
           }
 
           is xyz.mpv.rex.ui.browser.networkstreaming.clients.WebDavClient -> {
-            getStreamWithOffsetWebDAV(streamInfo, offset)
+            getStreamWithOffsetWebDAV(negotiatedStream, offset)
           }
 
           else -> {
-            getStreamWithOffsetGeneric(streamInfo, offset)
+            getStreamWithOffsetGeneric(negotiatedStream, offset)
           }
         }
       } catch (e: Exception) {
@@ -823,8 +826,8 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
    * Generic stream with offset using skip (less efficient, for other protocols)
    */
   private suspend fun getStreamWithOffsetGeneric(streamInfo: StreamInfo, offset: Long): InputStream? {
-    val client = NetworkClientFactory.createClient(streamInfo.connection)
-    client.connect().getOrThrow()
+    val client = streamInfo.client
+    if (!client.isConnected()) client.connect().getOrThrow()
 
     val stream = client.getFileStream(streamInfo.filePath).getOrNull()
 
@@ -837,7 +840,6 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
         val skipped = stream.read(buffer, 0, toSkip)
         if (skipped <= 0) {
           stream.close()
-          client.disconnect()
           return null
         }
         remaining -= skipped

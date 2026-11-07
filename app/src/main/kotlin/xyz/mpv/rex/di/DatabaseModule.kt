@@ -630,6 +630,50 @@ val MIGRATION_19_20 = object : Migration(19, 20) {
   }
 }
 
+val MIGRATION_20_21 = object : Migration(20, 21) {
+  override fun migrate(db: SupportSQLiteDatabase) {
+    db.execSQL("ALTER TABLE `network_connections` ADD COLUMN `domain` TEXT NOT NULL DEFAULT ''")
+    db.execSQL("ALTER TABLE `network_connections` ADD COLUMN `authMode` TEXT NOT NULL DEFAULT 'PASSWORD'")
+    db.execSQL("ALTER TABLE `network_connections` ADD COLUMN `scanRootsJson` TEXT NOT NULL DEFAULT '[]'")
+    db.execSQL("ALTER TABLE `network_connections` ADD COLUMN `allowSmb1` INTEGER NOT NULL DEFAULT 0")
+    db.execSQL(
+      """
+      CREATE TABLE IF NOT EXISTS `kang_scan_roots` (
+        `id` TEXT NOT NULL,
+        `serverId` INTEGER NOT NULL,
+        `path` TEXT NOT NULL,
+        `displayName` TEXT NOT NULL,
+        `enabled` INTEGER NOT NULL,
+        PRIMARY KEY(`id`)
+      )
+      """.trimIndent(),
+    )
+    db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_kang_scan_roots_serverId_path` ON `kang_scan_roots` (`serverId`, `path`)")
+    db.execSQL(
+      """
+      CREATE TABLE IF NOT EXISTS `kang_catalog_directories` (
+        `id` TEXT NOT NULL,
+        `rootId` TEXT NOT NULL,
+        `serverId` INTEGER NOT NULL,
+        `path` TEXT NOT NULL,
+        `displayName` TEXT NOT NULL,
+        `type` TEXT NOT NULL,
+        `imageCount` INTEGER NOT NULL,
+        `videoCount` INTEGER NOT NULL,
+        `favorite` INTEGER NOT NULL,
+        `availability` TEXT NOT NULL,
+        `lastSuccessfulScan` INTEGER NOT NULL,
+        `generation` INTEGER NOT NULL,
+        PRIMARY KEY(`id`)
+      )
+      """.trimIndent(),
+    )
+    db.execSQL("CREATE INDEX IF NOT EXISTS `index_kang_catalog_directories_serverId` ON `kang_catalog_directories` (`serverId`)")
+    db.execSQL("CREATE INDEX IF NOT EXISTS `index_kang_catalog_directories_type` ON `kang_catalog_directories` (`type`)")
+    db.execSQL("CREATE INDEX IF NOT EXISTS `index_kang_catalog_directories_favorite` ON `kang_catalog_directories` (`favorite`)")
+  }
+}
+
 val DatabaseModule =
   module {
     single<Json> {
@@ -644,7 +688,7 @@ val DatabaseModule =
       Room
         .databaseBuilder(context, MpvExDatabase::class.java, "mpvex.db")
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21)
         .fallbackToDestructiveMigration(false) // This is now safe
         .build()
     }
@@ -659,7 +703,7 @@ val DatabaseModule =
     }.bind(BookmarkRepository::class)
 
     single<RecentlyPlayedRepository> {
-      RecentlyPlayedRepositoryImpl(get<MpvExDatabase>().recentlyPlayedDao())
+      RecentlyPlayedRepositoryImpl(get<MpvExDatabase>().recentlyPlayedDao(), get())
     }
 
     single { ThumbnailRepository(androidContext()) }
@@ -687,6 +731,13 @@ val DatabaseModule =
       get<MpvExDatabase>().networkConnectionDao()
     }
 
+    single { get<MpvExDatabase>().catalogDao() }
+    single { get<MpvExDatabase>().scanRootDao() }
+    single { xyz.mpv.rex.security.CredentialStore(androidContext()) }
+    single { xyz.mpv.rex.kang.catalog.CatalogScanner(get()) }
+    single { xyz.mpv.rex.kang.catalog.CatalogScanCoordinator(androidContext(), get(), get(), get()) }
+    single { xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader() }
+
     single {
       get<MpvExDatabase>().shortsMediaDao()
     }
@@ -694,6 +745,7 @@ val DatabaseModule =
     single {
       xyz.mpv.rex.repository.NetworkRepository(
         dao = get(),
+        credentialStore = get(),
       )
     }
 

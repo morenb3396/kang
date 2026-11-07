@@ -1,94 +1,35 @@
-# REX Player
+# kang
 
-<p align="center">
-  <img src="app/src/main/ic_launcher-playstore.png" width="128" height="128" />
-</p>
+`kang` 是面向 Android 8.0 及以上手机和平板的只读 Samba 媒体播放器。它使用 Material 3 / Monet 界面，可管理多个 SMB 服务器，扫描并归纳纯图片、纯视频和混合媒体目录，并通过 libmpv 播放视频。
 
-<p align="center">
-  <b>Feature-rich Android video player based on libmpv.</b>
-</p>
+## 主要功能
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Platform-Android-brightgreen.svg" />
-  <img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" />
-  <img src="https://img.shields.io/badge/Kotlin-2.4.10-purple.svg" />
-  <a href="https://github.com/mpvRex/REX-Player/releases"><img src="https://img.shields.io/github/downloads/mpvRex/REX-Player/total?logo=Github"/></a>
-  <img src="https://img.shields.io/github/stars/mpvRex/REX-Player?style=flat&logo=github" />
-</p>
+- 多服务器 SMB 浏览，支持访客、账号密码和域账号认证。
+- 默认使用 SMB 2/3；SMB1 仅在单个服务器明确启用并确认风险后回退。
+- 用户选择扫描根目录后手动扫描；扫描可暂停、继续或取消。
+- 目录分类、收藏、图片网格与全屏缩放浏览。
+- 视频播放、音轨/字幕轨、外挂字幕、手势、画中画与断点续播。
+- Android Keystore 凭据保护，以及可选的隐私锁、最近任务预览保护和历史记录控制。
+- 所有远程访问均为只读；媒体缩略图只保存在进程内存，不写入磁盘。
 
-<p align="center">
-  <a href="https://trendshift.io/repositories/65794?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-65794" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/65794/daily?language=Kotlin" alt="mpvRex%2FREX-Player | Trendshift" width="250" height="55"/></a>
-</p>
+## 构建
 
+项目使用 JDK 17 与 Android SDK 36：
 
-> [!NOTE]
-> **Repository moved**: from `sfsakhawat999/mpvRex` to [mpvRex/REX-Player](https://github.com/mpvRex/REX-Player). Old links will redirect automatically.
+```text
+./gradlew assembleDebug
+```
 
-REX Player is an advanced, customizable video player for Android. It combines the versatility of libmpv with a modern Jetpack Compose interface and unique user-centric features.
+正式发布由 GitHub Actions 构建 ARM64 和通用 APK。签名流程需要仓库 Secrets：`SIGNING_KEYSTORE`、`SIGNING_KEY_ALIAS`、`SIGNING_STORE_PASSWORD` 和 `KEY_PASSWORD`。
 
----
+## 来源与修改说明
 
-## Showcase
+本项目基于 Apache-2.0 许可的 [REX Player](https://github.com/mpvRex/REX-Player) 二次开发。REX Player 源自 [mpvEx](https://github.com/marlboro-advance/mpvEx) 与 [mpv-android](https://github.com/mpv-android/mpv-android)。
 
-<div class="image-row" align="center">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/glassplayer.png" width="92%">
-</div>
+Kang 的主要修改包括品牌与包名、Material 3 四栏导航、多服务器安全凭据、SMB1 显式回退、媒体目录扫描与分类、图片查看器、纯内存缩略图策略、隐私设置，以及面向私有分发的构建流程。原项目名称和商标不代表上游对本修改版的认可。
 
-<div class="image-row" align="center">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/videoscreen.png" width="31%">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/pip.png" width="31%">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/about.png" width="31%">
-</div>
+第三方库及其版本可在 `gradle/libs.versions.toml` 和 Gradle 构建文件中查阅。发布时必须保留本仓库的 `LICENSE`、本说明及各第三方组件适用的许可证声明。
 
-<div class="image-row" align="center">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/playlistwindow.png" width="48%">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/moresheet.png" width="48%">
-</div>
+## 许可证
 
----
-
-## Features
-
-- Advanced video playback powered by libmpv, with customizable gestures, frame navigation, zoom, and pan.
-- Browse local files, organize playlists, track watched videos, and enjoy Shorts mode.
-- Stream media from SMB, WebDAV, FTP, direct URLs, and supported web platforms using the optional REX Ytdlp companion app.
-- Customize the player with glass-themed controls, dynamic tabs, subtitle settings, and HDR-to-SDR tone mapping.
-- Connect to Jellyfin and share files with nearby devices over your local network.
-
----
-
-## Installation
-
-<div align="center">
-  <a href="https://github.com/mpvRex/REX-Player/releases">
-    <img src="https://img.shields.io/badge/Download-Stable_Release-blue?style=for-the-badge&logo=github" alt="Stable Release">
-  </a>
-  <a href="https://mpvrex.github.io/REX-Player">
-    <img src="https://img.shields.io/badge/Download-Preview_Build-orange?style=for-the-badge&logo=github" alt="Preview Release">
-  </a>
-</div>
-
-<p align="center"><i>Preview builds may be unstable and are intended for testing only.</i></p>
-
----
-
-## Translations
-
-Translations can be managed using **[Droidlate](https://github.com/estiaksoyeb/Droidlate)** ([PyPI](https://pypi.org/project/droidlate/)) — a local, web-based UI designed for editing Android `strings.xml` translation files.
-
-If you would like to contribute to translating REX Player into your language, please refer to the [Translation Contribution Guide](CONTRIBUTING.md#translation-contributions) for step-by-step instructions on running Droidlate locally.
-
----
-
-## Credits
-
-REX Player has its roots in **[mpvEx](https://github.com/marlboro-advance/mpvEx)**, which itself builds on **[mpv-android](https://github.com/mpv-android/mpv-android)**. We're grateful for the foundation they laid.
-
-Additional inspiration and reference:
-[mpvKt](https://github.com/abdallahmehiz/mpvKt) · [Next Player](https://github.com/anilbeesetti/nextplayer) · [Gramophone](https://github.com/FoedusProgramme/Gramophone)
-
----
-
-## License
-
-Distributed under the **Apache License 2.0**. See `LICENSE` for details.
+代码按 [Apache License 2.0](LICENSE) 发布。详见 `LICENSE`。

@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +72,8 @@ import xyz.mpv.rex.ui.browser.recentlyplayed.RecentlyPlayedScreen
 import xyz.mpv.rex.ui.browser.shorts.ShortsScreen
 import xyz.mpv.rex.ui.browser.you.YouScreen
 import xyz.mpv.rex.ui.browser.selection.SelectionManager
+import xyz.mpv.rex.kang.ui.KangCatalogScreen
+import xyz.mpv.rex.kang.ui.KangSettingsScreen
 import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayer
 import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerDefaults
 import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerStateManager
@@ -200,68 +204,13 @@ object MainScreen : Screen {
       } else null
     }
 
-    val homeLabel = stringResource(R.string.home)
-    val shortsLabel = stringResource(R.string.shorts)
-    val youLabel = stringResource(R.string.you)
-    val recentsLabel = stringResource(R.string.recents)
-    val playlistsLabel = stringResource(R.string.playlists)
-    val networkLabel = stringResource(R.string.network)
-
-    val visibleTabs = remember(
-      isShortsEnabled, enableTabYou, enableTabRecents, enableTabPlaylists, enableTabNetwork,
-      bottomNavOrder,
-      homeLabel, shortsLabel, youLabel, recentsLabel, playlistsLabel, networkLabel
-    ) {
-      val rawTabs = buildList {
-        add(
-          VisibleTab("home", homeLabel, Icons.Filled.Home) {
-            FolderListScreen.Content()
-          }
-        )
-        if (isShortsEnabled) {
-          add(
-            VisibleTab("shorts", shortsLabel, Icons.Outlined.VideoLibrary) {
-              ShortsScreen().Content()
-            }
-          )
-        }
-        if (!enableTabYou) {
-          if (enableTabRecents) {
-            add(
-              VisibleTab("recents", recentsLabel, Icons.Filled.History) {
-                RecentlyPlayedScreen.Content()
-              }
-            )
-          }
-          if (enableTabPlaylists) {
-            add(
-              VisibleTab("playlists", playlistsLabel, Icons.AutoMirrored.Filled.PlaylistPlay) {
-                PlaylistScreen.Content()
-              }
-            )
-          }
-        }
-        if (enableTabNetwork) {
-          add(
-            VisibleTab("network", networkLabel, Icons.Filled.Language) {
-              NetworkStreamingScreen.Content()
-            }
-          )
-        }
-        if (enableTabYou) {
-          add(
-            VisibleTab("you", youLabel, Icons.Filled.AccountCircle) {
-              YouScreen.Content()
-            }
-          )
-        }
-      }
-
-      val orderList = browserPreferences.getBottomNavOrder()
-      rawTabs.sortedBy { tab ->
-        val idx = orderList.indexOf(tab.id)
-        if (idx == -1) Int.MAX_VALUE else idx
-      }
+    val visibleTabs = remember {
+      listOf(
+        VisibleTab("home", "首页", Icons.Filled.Home) { NetworkStreamingScreen.Content() },
+        VisibleTab("history", "历史", Icons.Filled.History) { RecentlyPlayedScreen.Content() },
+        VisibleTab("favorites", "收藏", Icons.Filled.Favorite) { KangCatalogScreen() },
+        VisibleTab("settings", "设置", Icons.Filled.Settings) { KangSettingsScreen() },
+      )
     }
 
     // Ensure selectedTab is always clamped within active tabs range

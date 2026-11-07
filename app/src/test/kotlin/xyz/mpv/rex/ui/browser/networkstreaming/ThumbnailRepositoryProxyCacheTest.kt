@@ -2,7 +2,6 @@ package xyz.mpv.rex.ui.browser.networkstreaming
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.LruCache
 import io.mockk.every
@@ -369,7 +368,7 @@ class ThumbnailRepositoryProxyCacheTest {
   }
 
   @Test
-  fun `clearConnectionThumbnailCache isolates memory, disk, and failure tracking per connection ID`() = runTest {
+  fun `clearConnectionThumbnailCache isolates memory and failure tracking without creating disk cache`() = runTest {
     val repo = createRepo()
     val fakeBitmap1 = mockk<Bitmap>(relaxed = true)
     val fakeBitmap2 = mockk<Bitmap>(relaxed = true)
@@ -399,8 +398,8 @@ class ThumbnailRepositoryProxyCacheTest {
 
     val conn1Dir = File(tempDir, "thumbnails/network/1")
     val conn2Dir = File(tempDir, "thumbnails/network/2")
-    assertTrue(conn1Dir.exists())
-    assertTrue(conn2Dir.exists())
+    assertFalse(conn1Dir.exists())
+    assertFalse(conn2Dir.exists())
 
     repo.clearConnectionThumbnailCache(1L)
 
@@ -410,7 +409,7 @@ class ThumbnailRepositoryProxyCacheTest {
 
     assertEquals(fakeBitmap2, repo.getThumbnailViaProxyFromMemory(2L, "/movies/film.mp4", 256))
     assertTrue(repo.isNetworkThumbnailFailed(2L, "/movies/bad.mp4"))
-    assertTrue(conn2Dir.exists())
+    assertFalse(conn2Dir.exists())
   }
 
   @Test
@@ -474,50 +473,40 @@ class ThumbnailRepositoryProxyCacheTest {
   }
 
   @Test
-  fun `getThumbnailViaProxy reuses dimension-agnostic disk cache across different view mode dimensions`() = runTest {
-    mockkStatic(BitmapFactory::class)
-    try {
-      val repo = createRepo()
-      val fakeBitmap = mockk<Bitmap>(relaxed = true)
-      every { fakeBitmap.compress(any(), any(), any()) } returns true
-      every { BitmapFactory.decodeFile(any(), any()) } returns fakeBitmap
+  fun `getThumbnailViaProxy never persists cache and reextracts after memory eviction`() = runTest {
+    val repo = createRepo()
+    val fakeBitmap = mockk<Bitmap>(relaxed = true)
+    every { fakeBitmap.compress(any(), any(), any()) } returns true
 
-      var extractCount = 0
-      repo.proxyExtractorForTesting = { _, _ ->
-        extractCount++
-        fakeBitmap
-      }
-
-      val resGallery = repo.getThumbnailViaProxy(
-        path = "/movies/video.mp4",
-        name = "video.mp4",
-        size = 1024L,
-        connection = sampleConnection1,
-        dimension = 512,
-      )
-      assertEquals(fakeBitmap, resGallery)
-      assertEquals(1, extractCount)
-
-      val connDir = File(tempDir, "thumbnails/network/1")
-      assertTrue(connDir.exists())
-      val diskFiles = connDir.listFiles()
-      assertNotNull(diskFiles)
-      assertEquals(1, diskFiles!!.size)
-
-      testMemoryCache.evictAll()
-
-      val resList = repo.getThumbnailViaProxy(
-        path = "/movies/video.mp4",
-        name = "video.mp4",
-        size = 1024L,
-        connection = sampleConnection1,
-        dimension = 256,
-      )
-      assertEquals(fakeBitmap, resList)
-      assertEquals(1, extractCount)
-    } finally {
-      unmockkStatic(BitmapFactory::class)
+    var extractCount = 0
+    repo.proxyExtractorForTesting = { _, _ ->
+      extractCount++
+      fakeBitmap
     }
+
+    val first = repo.getThumbnailViaProxy(
+      path = "/movies/video.mp4",
+      name = "video.mp4",
+      size = 1024L,
+      connection = sampleConnection1,
+      dimension = 512,
+    )
+    assertEquals(fakeBitmap, first)
+    assertEquals(1, extractCount)
+    assertFalse(File(tempDir, "thumbnails").exists())
+
+    testMemoryCache.evictAll()
+
+    val second = repo.getThumbnailViaProxy(
+      path = "/movies/video.mp4",
+      name = "video.mp4",
+      size = 1024L,
+      connection = sampleConnection1,
+      dimension = 256,
+    )
+    assertEquals(fakeBitmap, second)
+    assertEquals(2, extractCount)
+    assertFalse(File(tempDir, "thumbnails").exists())
   }
 
   @Test
