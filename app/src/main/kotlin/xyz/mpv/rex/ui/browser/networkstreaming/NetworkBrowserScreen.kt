@@ -14,8 +14,13 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material3.ListItem
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -53,6 +58,12 @@ import java.io.File
 import kotlinx.serialization.Serializable
 import androidx.compose.foundation.layout.fillMaxHeight
 import xyz.mpv.rex.ui.browser.components.FastScrollbar
+import xyz.mpv.rex.kang.catalog.MediaKinds
+import xyz.mpv.rex.kang.ui.KangImageGallery
+import xyz.mpv.rex.kang.ui.RemoteImage
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import xyz.mpv.rex.repository.NetworkRepository
 
 @Serializable
 data class NetworkBrowserScreen(
@@ -79,6 +90,9 @@ data class NetworkBrowserScreen(
 
     val filesState = viewModel.items.collectAsState()
     val files = filesState.value
+    val images = remember(files) { files.filter { !it.isDirectory && MediaKinds.isImage(it.name) } }
+    var selectedImage by remember(connectionId, currentPath) { mutableStateOf<NetworkFile?>(null) }
+    val repository = org.koin.compose.koinInject<NetworkRepository>()
     val isLoading by viewModel.isLoading.collectAsState()
     val uiSettings by viewModel.uiSettings.collectAsState()
     val error by viewModel.error.collectAsState()
@@ -108,7 +122,7 @@ data class NetworkBrowserScreen(
           onSortClick = { sortDialogOpen.value = true },
           onSearchClick = null,
           onSettingsClick = {
-            backstack.add(xyz.mpv.rex.ui.preferences.PreferencesScreen)
+            backstack.add(xyz.mpv.rex.kang.ui.KangSettingsRoute)
           },
           onDeleteClick = null,
           onRenameClick = null,
@@ -124,6 +138,7 @@ data class NetworkBrowserScreen(
       NetworkBrowserContent(
         folders = remember { derivedStateOf { filesState.value.filter { it.isDirectory } } }.value,
         videos = remember { derivedStateOf { filesState.value.filter { !it.isDirectory && FileTypeUtils.isMediaFile(File(it.name)) } } }.value,
+        images = images,
         connectionId = connectionId,
         connectionName = connectionName,
         isLoading = isLoading && files.isEmpty(),
@@ -143,8 +158,26 @@ data class NetworkBrowserScreen(
         onVideoClick = { video ->
           viewModel.playVideo(video)
         },
-        modifier = Modifier.padding(top = padding.calculateTopPadding()),
+        onImageClick = { selectedImage = it },
+        modifier = Modifier.padding(padding),
       )
+    }
+
+    selectedImage?.let { image ->
+      val dao = org.koin.compose.koinInject<NetworkConnectionDao>()
+      val server by androidx.compose.runtime.produceState<NetworkConnection?>(null, connectionId) {
+        value = dao.getConnectionById(connectionId)
+      }
+      server?.let {
+        KangImageGallery(
+          connection = it,
+          rootPath = currentPath,
+          repository = repository,
+          onDismiss = { selectedImage = null },
+          directoryImages = images.map(NetworkFile::path),
+          initialImage = image.path,
+        )
+      }
     }
 
     NetworkSortDialog(
@@ -158,6 +191,7 @@ data class NetworkBrowserScreen(
 private fun NetworkBrowserContent(
   folders: List<NetworkFile>,
   videos: List<NetworkFile>,
+  images: List<NetworkFile>,
   connectionId: Long,
   connectionName: String,
   isLoading: Boolean,
@@ -167,10 +201,12 @@ private fun NetworkBrowserContent(
   onRefresh: suspend () -> Unit,
   onFolderClick: (NetworkFile) -> Unit,
   onVideoClick: (NetworkFile) -> Unit,
+  onImageClick: (NetworkFile) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   // Load connection details
   val dao = org.koin.compose.koinInject<NetworkConnectionDao>()
+  val repository = org.koin.compose.koinInject<NetworkRepository>()
   var connection by remember { mutableStateOf<NetworkConnection?>(null) }
 
   LaunchedEffect(connectionId) {
@@ -199,21 +235,21 @@ private fun NetworkBrowserContent(
       ) {
         EmptyState(
           icon = Icons.Filled.Folder,
-          title = "Error loading files",
+          title = "无法读取文件夹",
           message = error,
         )
       }
     }
 
-    folders.isEmpty() && videos.isEmpty() -> {
+    folders.isEmpty() && videos.isEmpty() && images.isEmpty() -> {
       Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
       ) {
         EmptyState(
           icon = Icons.Filled.Folder,
-          title = "Empty folder",
-          message = "This folder contains no files or directories",
+          title = "没有可浏览的文件",
+          message = "此目录中没有受支持的媒体或子文件夹",
         )
       }
     }
@@ -230,7 +266,7 @@ private fun NetworkBrowserContent(
       }
 
       // Only show scrollbar if list has more than 20 items (folders + videos)
-      val hasEnoughItems = (folders.size + videos.size) > 20
+      val hasEnoughItems = (folders.size + videos.size + images.size) > 20
 
       // Animate scrollbar alpha
       val scrollbarAlpha by animateFloatAsState(
@@ -254,14 +290,14 @@ private fun NetworkBrowserContent(
               start = 8.dp,
               end = 8.dp,
               top = 8.dp,
-              bottom = navigationBarHeight
+              bottom = navigationBarHeight + 12.dp
             ),
           ) {
             // Folders section
             if (folders.isNotEmpty()) {
               item {
                 Text(
-                  text = "Folders",
+                  text = "文件夹",
                   style = MaterialTheme.typography.titleMedium,
                   color = MaterialTheme.colorScheme.primary,
                   modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
@@ -283,7 +319,7 @@ private fun NetworkBrowserContent(
             if (videos.isNotEmpty()) {
               item {
                 Text(
-                  text = "Videos",
+                  text = "视频",
                   style = MaterialTheme.typography.titleMedium,
                   color = MaterialTheme.colorScheme.primary,
                   modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
@@ -303,6 +339,38 @@ private fun NetworkBrowserContent(
                     modifier = Modifier,
                   )
                 }
+              }
+            }
+            if (images.isNotEmpty()) {
+              item {
+                Text(
+                  "图片",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
+                )
+              }
+              items(images, key = { it.path }) { image ->
+                ListItem(
+                  headlineContent = { Text(image.name, Modifier.basicMarquee(), maxLines = 1) },
+                  leadingContent = {
+                    val server = connection
+                    if (server != null) {
+                      RemoteImage(
+                        connection = server,
+                        path = image.path,
+                        repository = repository,
+                        target = 320,
+                        modifier = Modifier.size(112.dp).clip(RoundedCornerShape(12.dp)),
+                        lastModified = image.lastModified,
+                        thumbnail = true,
+                      )
+                    } else {
+                      Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(112.dp))
+                    }
+                  },
+                  modifier = Modifier.clickable { onImageClick(image) },
+                )
               }
             }
           }

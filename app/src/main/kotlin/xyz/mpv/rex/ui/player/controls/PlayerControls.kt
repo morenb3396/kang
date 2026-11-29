@@ -27,8 +27,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCut
 import android.content.res.Configuration.ORIENTATION_PORTRAIT
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.Image
@@ -37,12 +35,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,24 +49,14 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.FastRewind
-import xyz.mpv.rex.ui.player.controls.components.ControlsGroup
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface as M3Surface
 import xyz.mpv.rex.ui.player.controls.components.glassSurface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -91,16 +77,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.constraintlayout.compose.ConstraintLayout
 import androidx.constraintlayout.compose.Dimension
 import xyz.mpv.rex.R
@@ -110,8 +93,6 @@ import xyz.mpv.rex.preferences.GesturePreferences
 import xyz.mpv.rex.preferences.PlayerPreferences
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.preferences.preference.deleteAndGet
-import xyz.mpv.rex.preferences.preference.plusAssign
-import xyz.mpv.rex.preferences.preference.minusAssign
 import xyz.mpv.rex.ui.player.Decoder.Companion.getDecoderFromValue
 import xyz.mpv.rex.ui.player.Panels
 import xyz.mpv.rex.ui.player.PlaybackControlsPosition
@@ -120,11 +101,8 @@ import xyz.mpv.rex.ui.player.PlayerUpdates
 import xyz.mpv.rex.ui.player.PlayerViewModel
 import xyz.mpv.rex.ui.player.PlayerTutorialManager
 import xyz.mpv.rex.ui.player.Sheets
-import xyz.mpv.rex.ui.player.TrackSelector
-import xyz.mpv.rex.ui.player.VideoAspect
 import xyz.mpv.rex.ui.player.controls.components.BrightnessSlider
 import xyz.mpv.rex.ui.player.controls.components.CompactSpeedIndicator
-import xyz.mpv.rex.ui.player.controls.components.ControlsButton
 import xyz.mpv.rex.ui.player.controls.components.LockHint
 import xyz.mpv.rex.ui.player.controls.components.MultipleSpeedPlayerUpdate
 import xyz.mpv.rex.ui.player.controls.components.PromptResumePlayerUpdate
@@ -135,19 +113,15 @@ import xyz.mpv.rex.ui.player.controls.components.PlayerLoadingIndicator
 import xyz.mpv.rex.ui.player.controls.components.rememberPlayerLoadingState
 import xyz.mpv.rex.ui.player.controls.components.SeekbarWithTimers
 import xyz.mpv.rex.ui.player.controls.components.SlideToUnlock
-import xyz.mpv.rex.ui.player.controls.components.SpeedControlSlider
 import xyz.mpv.rex.ui.player.controls.components.TextPlayerUpdate
 import xyz.mpv.rex.ui.player.controls.components.VolumeSlider
 import xyz.mpv.rex.ui.player.controls.components.sheets.toFixed
-import xyz.mpv.rex.ui.player.controls.components.sheets.toSegment
 import xyz.mpv.rex.ui.theme.controlColor
 import xyz.mpv.rex.ui.theme.playerRippleConfiguration
 import xyz.mpv.rex.ui.theme.spacing
-import xyz.mpv.rex.ui.utils.LocalBackStack
 import `is`.xyz.mpv.MPVLib
 import `is`.xyz.mpv.Utils
 import kotlinx.collections.immutable.persistentListOf
-import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import org.koin.compose.koinInject
@@ -251,25 +225,19 @@ fun PlayerControls(
   }
   val seekText by viewModel.seekText.collectAsState()
   val currentChapter by MPVLib.propInt["chapter"].collectAsState()
-  val mpvDecoder by MPVLib.propString["hwdec-current"].collectAsState()
+  val mpvDecoder by MPVLib.propString["hwdec"].collectAsState()
   val decoder by remember { derivedStateOf { getDecoderFromValue(mpvDecoder ?: "auto") } }
   val isSpeedNonOne by remember(playbackSpeed) {
     derivedStateOf { abs((playbackSpeed ?: 1f) - 1f) > 0.001f }
   }
   val playerTimeToDisappear by playerPreferences.playerTimeToDisappear.collectAsState()
   val chapters by viewModel.chapters.collectAsState(persistentListOf())
-  val bookmarks by viewModel.bookmarks.collectAsState(persistentListOf())
   val playlist by viewModel.playlistManager.playlist.collectAsState()
   val playlistMode by playerPreferences.playlistMode.collectAsState()
   val haptic = LocalHapticFeedback.current
 
   val customButtons by viewModel.customButtons.collectAsState()
     
-  val abLoopA by viewModel.abLoopA.collectAsState()
-  val abLoopB by viewModel.abLoopB.collectAsState()
-  val isABLoopExpanded by viewModel.isABLoopExpanded.collectAsState()
-  val isFrameNavigationExpanded by viewModel.isFrameNavigationExpanded.collectAsState()
-  val isSnapshotLoading by viewModel.isSnapshotLoading.collectAsState()
 
   val isGestureSeeking by viewModel.isGestureSeeking.collectAsState()
   val isVerticalGestureActive by viewModel.isVerticalGestureActive.collectAsState()
@@ -278,12 +246,12 @@ fun PlayerControls(
     if (controlsShown) {
       val hasActiveSubtitle = (MPVLib.getPropertyInt("sid") ?: 0) != 0
       if (hasActiveSubtitle && playerTutorialManager.shouldShowSubtitleDragHint()) {
-        viewModel.playerUpdate.value = PlayerUpdates.ShowText("Swipe vertically at bottom to adjust subtitle position")
+        viewModel.playerUpdate.value = PlayerUpdates.ShowText("在底部上下滑动可调整字幕位置")
         playerTutorialManager.incrementSubtitleDragHintCount()
         delay(3000L)
         if (viewModel.playerUpdate.value is PlayerUpdates.ShowText) {
           val currentText = (viewModel.playerUpdate.value as PlayerUpdates.ShowText).value
-          if (currentText == "Swipe vertically at bottom to adjust subtitle position") {
+          if (currentText == "在底部上下滑动可调整字幕位置") {
             viewModel.playerUpdate.value = PlayerUpdates.None
           }
         }
@@ -421,8 +389,6 @@ fun PlayerControls(
         val (playerUpdates, playerLockHint) = createRefs()
         val (customLeftButtonsRef, customRightButtonsRef) = createRefs()
         val customButtonsPortraitRef = createRef()
-        val floatingABLoop = createRef()
-        val floatingFrameNav = createRef()
 
         val bottomControlsBelowSeekbar by playerPreferences.bottomControlsBelowSeekbar.collectAsState()
         val playbackControlsPosition by playerPreferences.playbackControlsPosition.collectAsState()
@@ -492,23 +458,6 @@ fun PlayerControls(
 
         val areSlidersShown = isBrightnessSliderShown || isVolumeSliderShown
         val areButtonsVisible = controlsShown && !areControlsLocked && !areSlidersShown
-
-        val abLoopVerticalBias by animateFloatAsState(
-          targetValue = if (areButtonsVisible) {
-            if (isPortrait) 0.80f else 0.65f
-          } else {
-            if (isPortrait) 0.86f else 0.78f
-          },
-          label = "abLoopVerticalBias"
-        )
-
-        val abLoopActive = isABLoopExpanded
-        val frameNavActive = isFrameNavigationExpanded
-
-        val frameNavYOffset by animateDpAsState(
-          targetValue = if (abLoopActive && frameNavActive) -48.dp else 0.dp,
-          label = "frameNavYOffset"
-        )
 
         val currentPlayerUpdate by viewModel.playerUpdate.collectAsState()
         val isSpeedLocked by viewModel.isSpeedLocked.collectAsState()
@@ -1211,7 +1160,7 @@ fun PlayerControls(
                       ) {
                         Icon(
                           imageVector = Icons.Default.SkipPrevious,
-                          contentDescription = "Previous",
+                          contentDescription = "上一个",
                           tint = if (canGoPrevious) contentColor.copy(alpha = 0.85f) else contentColor.copy(alpha = 0.35f),
                           modifier = Modifier.size(if (isPlaybackControlsAtBottom) 22.dp else 28.dp),
                         )
@@ -1263,7 +1212,7 @@ fun PlayerControls(
                       ) {
                         Icon(
                           imageVector = Icons.Default.SkipNext,
-                          contentDescription = "Next",
+                          contentDescription = "下一个",
                           tint = if (canGoNext) contentColor.copy(alpha = 0.85f) else contentColor.copy(alpha = 0.35f),
                           modifier = Modifier.size(if (isPlaybackControlsAtBottom) 22.dp else 28.dp),
                         )
@@ -1292,7 +1241,7 @@ fun PlayerControls(
                     ) {
                       Icon(
                         imageVector = Icons.Default.SkipPrevious,
-                        contentDescription = "Previous",
+                        contentDescription = "上一个",
                         tint = if (canGoPrevious) contentColor.copy(alpha = 0.85f) else contentColor.copy(alpha = 0.35f),
                         modifier = Modifier.size(if (isPlaybackControlsAtBottom) 24.dp else 32.dp),
                       )
@@ -1340,7 +1289,7 @@ fun PlayerControls(
                     ) {
                       Icon(
                         imageVector = Icons.Default.SkipNext,
-                        contentDescription = "Next",
+                        contentDescription = "下一个",
                         tint = if (canGoNext) contentColor.copy(alpha = 0.85f) else contentColor.copy(alpha = 0.35f),
                         modifier = Modifier.size(if (isPlaybackControlsAtBottom) 24.dp else 32.dp),
                       )
@@ -1512,7 +1461,7 @@ fun PlayerControls(
 
                 if (close) {
                   isCloseToStart = true
-                  viewModel.playerUpdate.value = PlayerUpdates.ShowText("Release to cancel")
+                  viewModel.playerUpdate.value = PlayerUpdates.ShowText("松手取消定位")
                 } else {
                   if (isCloseToStart) {
                     isCloseToStart = false
@@ -1546,13 +1495,11 @@ fun PlayerControls(
                 playerPreferences.invertDuration.set(!invertDuration)
               },
               positionTimerOnClick = {},
-              chapters = chapters.toImmutableList(),
-              bookmarks = bookmarks.map { it.toSegment() }.toImmutableList(),
+              chapters = persistentListOf(),
+              bookmarks = persistentListOf(),
               paused = isPlaybackPaused,
               readAheadValue = { readAheadPosition },
               seekbarStyle = seekbarStyle,
-              loopStart = abLoopA?.toFloat(),
-              loopEnd = abLoopB?.toFloat(),
               isGestureSeeking = isGestureSeeking,
               isCancelActive = isCloseToStart
             )
@@ -1678,7 +1625,6 @@ fun PlayerControls(
           if (isPortrait) {
             TopRightPlayerControlsPortrait(
               onOpenSheet = onOpenSheet,
-              onOpenPanel = onOpenPanel,
             )
           } else {
             TopRightPlayerControlsLandscape(
@@ -1884,273 +1830,18 @@ fun PlayerControls(
           }
         }
 
-        AnimatedVisibility(
-          visible = isABLoopExpanded,
-          enter = fadeIn(tween(200)) + slideInHorizontally(initialOffsetX = { it }),
-          exit = fadeOut(tween(200)) + slideOutHorizontally(targetOffsetX = { it }),
-          modifier = Modifier.constrainAs(floatingABLoop) {
-            end.linkTo(parent.end, spacing.extraLarge)
-            top.linkTo(parent.top)
-            bottom.linkTo(parent.bottom)
-            verticalBias = abLoopVerticalBias
-          }
-            .offset(y = (-16).dp)
-        ) {
-          val itemShape = RoundedCornerShape(14.dp)
-          val buttonSize = 38.dp
-          ControlsGroup(
-            shape = RoundedCornerShape(16.dp),
-          ) {
-            Surface(
-              shape = itemShape,
-              color = if (abLoopA != null) MaterialTheme.colorScheme.tertiaryContainer else Color.Transparent,
-              modifier = Modifier
-                .height(buttonSize)
-                .widthIn(min = buttonSize)
-                .clip(itemShape)
-                .clickable(onClick = { viewModel.setLoopA() }),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Text(
-                  text = if (abLoopA != null) viewModel.formatTimestamp(abLoopA!!) else "A",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = if (abLoopA != null) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier.padding(horizontal = if (abLoopA != null) 8.dp else 0.dp),
-                )
-              }
-            }
 
-            Surface(
-              shape = itemShape,
-              color = Color.Transparent,
-              modifier = Modifier
-                .size(buttonSize)
-                .clip(itemShape)
-                .clickable(onClick = {
-                  viewModel.clearABLoop()
-                  viewModel.toggleABLoopExpanded()
-                }),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = Icons.Default.Close,
-                  contentDescription = "Clear Loop",
-                  tint = MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier.size(16.dp),
-                )
-              }
-            }
-
-            Surface(
-              shape = itemShape,
-              color = if (abLoopB != null) MaterialTheme.colorScheme.tertiaryContainer else Color.Transparent,
-              modifier = Modifier
-                .height(buttonSize)
-                .widthIn(min = buttonSize)
-                .clip(itemShape)
-                .clickable(onClick = { viewModel.setLoopB() }),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Text(
-                  text = if (abLoopB != null) viewModel.formatTimestamp(abLoopB!!) else "B",
-                  style = MaterialTheme.typography.labelLarge,
-                  color = if (abLoopB != null) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier.padding(horizontal = if (abLoopB != null) 8.dp else 0.dp),
-                )
-              }
-            }
-
-            val context = LocalContext.current
-            val canCut = abLoopA != null && abLoopB != null
-            Surface(
-              shape = itemShape,
-              color = if (canCut) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-              modifier = Modifier
-                .size(buttonSize)
-                .clip(itemShape)
-                .clickable(onClick = {
-                  if (canCut) {
-                    onOpenSheet(Sheets.ClipExport)
-                  } else {
-                    android.widget.Toast.makeText(context, context.getString(R.string.ab_loop_set_both_points), android.widget.Toast.LENGTH_SHORT).show()
-                  }
-                }),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = Icons.Default.ContentCut,
-                  contentDescription = stringResource(R.string.ab_loop_cut_clip),
-                  tint = if (canCut) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                  modifier = Modifier.size(16.dp),
-                )
-              }
-            }
-          }
-        }
-
-        AnimatedVisibility(
-          visible = isFrameNavigationExpanded,
-          enter = fadeIn(tween(200)) + slideInHorizontally(initialOffsetX = { it }),
-          exit = fadeOut(tween(200)) + slideOutHorizontally(targetOffsetX = { it }),
-          modifier = Modifier
-            .constrainAs(floatingFrameNav) {
-              end.linkTo(parent.end, spacing.extraLarge)
-              top.linkTo(parent.top)
-              bottom.linkTo(parent.bottom)
-              verticalBias = abLoopVerticalBias
-            }
-            .offset(y = frameNavYOffset)
-        ) {
-          val itemShape = RoundedCornerShape(14.dp)
-          val buttonSize = 38.dp
-          val context = LocalContext.current
-          ControlsGroup(
-            shape = RoundedCornerShape(16.dp),
-          ) {
-            // Previous frame button
-            Surface(
-              shape = itemShape,
-              color = Color.Transparent,
-              modifier = Modifier
-                .size(buttonSize)
-                .clip(itemShape)
-                .clickable(onClick = {
-                  viewModel.frameStepBackward()
-                }),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = Icons.Default.FastRewind,
-                  contentDescription = "Previous Frame",
-                  tint = MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier.size(24.dp),
-                )
-              }
-            }
-
-            // Camera / Loading button
-            if (isSnapshotLoading) {
-              Surface(
-                shape = itemShape,
-                color = Color.Transparent,
-                modifier = Modifier.size(buttonSize),
-              ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                  CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                  )
-                }
-              }
-            } else {
-              @OptIn(ExperimentalFoundationApi::class)
-              Surface(
-                shape = itemShape,
-                color = Color.Transparent,
-                modifier = Modifier
-                  .size(buttonSize)
-                  .clip(itemShape)
-                  .combinedClickable(
-                    onClick = {
-                      viewModel.takeSnapshot(context)
-                    },
-                    onLongClick = { onOpenSheet(Sheets.FrameNavigation) },
-                  ),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    imageVector = Icons.Default.CameraAlt,
-                    contentDescription = "Take Screenshot",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
-                  )
-                }
-              }
-            }
-
-            // Next frame button
-            Surface(
-              shape = itemShape,
-              color = Color.Transparent,
-              modifier = Modifier
-                .size(buttonSize)
-                .clip(itemShape)
-                .clickable(onClick = {
-                  viewModel.frameStepForward()
-                }),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = Icons.Default.FastForward,
-                  contentDescription = "Next Frame",
-                  tint = MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier.size(24.dp),
-                )
-              }
-            }
-
-            // Close button
-            Surface(
-              shape = itemShape,
-              color = Color.Transparent,
-              modifier = Modifier
-                .size(buttonSize)
-                .clip(itemShape)
-                .clickable(onClick = {
-                  viewModel.toggleFrameNavigationExpanded()
-                }),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = Icons.Default.Close,
-                  contentDescription = "Close Frame Nav",
-                  tint = MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier.size(16.dp),
-                )
-              }
-            }
-          }
-        }
       }
      }
     }
 
     val sheetShown by viewModel.sheetShown.collectAsState()
-    val currentStopLineup by viewModel.currentStopLineup.collectAsState()
-    val subtitles by viewModel.subtitleTracks.collectAsState(persistentListOf())
-    val audioTracks by viewModel.audioTracks.collectAsState(persistentListOf())
-    val alternateAudio by viewModel.availableAlternateAudio.collectAsState(persistentListOf())
-    val sleepTimerTimeRemaining by viewModel.remainingTime.collectAsState()
     val speedPresets by playerPreferences.speedPresets.collectAsState()
     val speedCyclePresets by playerPreferences.speedCyclePresets.collectAsState()
 
     PlayerSheets(
       viewModel = viewModel,
       sheetShown = sheetShown,
-      subtitles = subtitles.toImmutableList(),
-      onAddSubtitle = viewModel::addSubtitle,
-      onToggleSubtitle = viewModel::toggleSubtitle,
-      isSubtitleSelected = viewModel::isSubtitleSelected,
-      onRemoveSubtitle = viewModel::removeSubtitle,
-      audioTracks = audioTracks.toImmutableList(),
-      onAddAudio = viewModel::addAudio,
-      onSelectAudio = {
-        viewModel.selectAudioTrack(it.id, it.title, it.lang)
-      },
-      alternateAudio = alternateAudio.toImmutableList(),
-      onSelectAlternateAudio = viewModel::selectAlternateAudio,
-      chapter = chapters.getOrNull(currentChapter ?: 0),
-      chapters = chapters.toImmutableList(),
-      currentChapterIndex = currentChapter ?: 0,
-      onSeekToChapter = { chapterIndex ->
-        viewModel.seekToChapter(chapterIndex)
-      },
-      activeStop = currentStopLineup.active,
-      onAddBookmarkHere = { viewModel.addBookmark() },
-      onSeekToBookmark = viewModel::seekToBookmark,
-      onRenameBookmark = viewModel::renameBookmark,
-      onDeleteBookmark = viewModel::deleteBookmark,
       decoder = decoder,
       onUpdateDecoder = { MPVLib.setPropertyString("hwdec", it.value) },
       speed = playbackSpeed ?: playerPreferences.defaultSpeed.get(),
@@ -2212,18 +1903,10 @@ fun PlayerControls(
       onResetDefaultSpeed = {
         MPVLib.setPropertyFloat("speed", playerPreferences.defaultSpeed.deleteAndGet().toFixed(2))
       },
-      sleepTimerTimeRemaining = sleepTimerTimeRemaining,
-      onStartSleepTimer = viewModel::startTimer,
-      onOpenPanel = onOpenPanel,
       onShowSheet = onOpenSheet,
       onDismissRequest = { onOpenSheet(Sheets.None) },
     )
 
-    val panel by viewModel.panelShown.collectAsState()
-    PlayerPanels(
-      panelShown = panel,
-      onDismissRequest = { onOpenPanel(Panels.None) },
-    )
 
     val resumePrompt by viewModel.resumePrompt.collectAsState()
     resumePrompt?.let { promptData ->

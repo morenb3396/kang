@@ -7,6 +7,8 @@ import kotlinx.serialization.json.Json
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkProtocol
 import xyz.mpv.rex.domain.network.SmbAuthMode
+import xyz.mpv.rex.domain.network.smbShareName
+import xyz.mpv.rex.domain.network.smbInitialPath
 
 @Serializable
 data class SmbServerConfig(
@@ -45,7 +47,8 @@ object ServerConfigCodec {
     name = name,
     host = host,
     port = port,
-    shareName = path.trim('/'),
+    shareName = smbShareName,
+    initialPath = smbInitialPath,
     username = username,
     domain = domain,
     authMode = authMode,
@@ -62,7 +65,7 @@ object ServerConfigCodec {
     port = port,
     username = username,
     password = "",
-    path = shareName,
+    path = listOf(shareName.trim('/'), initialPath.trim('/')).filter(String::isNotEmpty).joinToString("/"),
     isAnonymous = authMode == SmbAuthMode.GUEST,
     domain = domain,
     authMode = authMode,

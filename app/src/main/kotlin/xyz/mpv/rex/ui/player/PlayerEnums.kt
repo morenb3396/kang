@@ -103,15 +103,14 @@ enum class Decoder(
   val title: String,
   val value: String,
 ) {
-  AutoCopy("Auto", "auto-copy"),
-  Auto("Auto", "auto"),
-  SW("SW", "no"),
-  HW("HW", "mediacodec-copy"),
-  HWPlus("HW+", "mediacodec"),
+  Auto("自动", "auto"),
+  SW("软解", "no"),
+  HW("硬解", "mediacodec-copy"),
+  HWPlus("直接硬解", "mediacodec"),
   ;
 
   companion object {
-    fun getDecoderFromValue(value: String): Decoder = Decoder.entries.firstOrNull { it.value == value } ?: Auto
+    fun getDecoderFromValue(value: String?): Decoder = entries.firstOrNull { it.value == value } ?: Auto
   }
 }
 
@@ -145,19 +144,10 @@ enum class MPVProfile(
 enum class Sheets {
   None,
   PlaybackSpeed,
-  SubtitleTracks,
-  OnlineSubtitleSearch,
-  AudioTracks,
-  Chapters,
   Decoders,
   More,
-  VideoZoom,
   AspectRatios,
   Playlist,
-  FrameNavigation,
-  CustomSkipDuration,
-  SleepTimer,
-  ClipExport,
   VideoQuality,
 }
 

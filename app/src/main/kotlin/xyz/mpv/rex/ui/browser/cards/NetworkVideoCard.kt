@@ -34,14 +34,14 @@ fun NetworkVideoCard(
   isSelected: Boolean = false,
 ) {
   val thumbnailRepository = koinInject<ThumbnailRepository>()
-  var thumbnail by remember(file.path) { mutableStateOf<android.graphics.Bitmap?>(null) }
+  val targetThumbnailSize = 144.dp
+  val thumbWidthPx = with(LocalDensity.current) { targetThumbnailSize.toPx().roundToInt() }
+  var thumbnail by remember(connection.id, file.path, file.lastModified, thumbWidthPx) {
+    mutableStateOf(thumbnailRepository.getThumbnailViaProxyFromMemory(connection.id, file.path, thumbWidthPx))
+  }
 
   if (uiSettings.showNetworkThumbnails) {
-    val density = LocalDensity.current
-    val targetThumbnailSize = 128.dp
-    val thumbWidthPx = with(density) { targetThumbnailSize.toPx().roundToInt() }
-
-    LaunchedEffect(file.path) {
+    LaunchedEffect(connection.id, file.path, file.lastModified, thumbWidthPx) {
       if (thumbnail == null) {
         thumbnail = thumbnailRepository.getThumbnailViaProxy(
           path = file.path,
@@ -55,14 +55,15 @@ fun NetworkVideoCard(
   }
 
   val maxLines = if (uiSettings.unlimitedNameLines) Int.MAX_VALUE else 2
+  val cover = thumbnail.takeIf { uiSettings.showNetworkThumbnails }
 
   BaseMediaCard(
     title = file.name,
     modifier = modifier,
-    thumbnailSize = 128.dp,
-    thumbnail = thumbnail?.asImageBitmap(),
-    thumbnailAspectRatio = 16f / 9f,
-    thumbnailIcon = if (thumbnail == null) {
+    thumbnailSize = targetThumbnailSize,
+    thumbnail = cover?.asImageBitmap(),
+    thumbnailAspectRatio = 1f,
+    thumbnailIcon = if (cover == null) {
       {
         Icon(
           Icons.Filled.PlayArrow,

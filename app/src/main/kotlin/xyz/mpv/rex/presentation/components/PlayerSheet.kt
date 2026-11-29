@@ -7,6 +7,7 @@ import android.content.res.Configuration.ORIENTATION_LANDSCAPE
 import android.content.res.Configuration.ORIENTATION_PORTRAIT
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.background
@@ -63,8 +64,11 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.LocalKangGlassMode
+import xyz.mpv.rex.ui.theme.kangGlass
 
-private val sheetAnimationSpec = tween<Float>(350)
+private val sheetAnimationSpec = tween<Float>(360, easing = CubicBezierEasing(0.22f, 0.82f, 0.28f, 1f))
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @SuppressLint("ConfigurationScreenWidthHeight")
@@ -80,6 +84,11 @@ fun PlayerSheet(
 ) {
   val scope = rememberCoroutineScope()
   val density = LocalDensity.current
+  val glassMode = LocalKangGlassMode.current
+  val glass = glassMode != KangGlassMode.Off
+  val sheetShape = MaterialTheme.shapes.extraLargeIncreased.copy(bottomEnd = ZeroCornerSize, bottomStart = ZeroCornerSize)
+  val sheetColor = surfaceColor ?: MaterialTheme.colorScheme.surfaceContainerLow
+  val sheetBackdrop = if (glass) Modifier.kangGlass(sheetShape, sheetColor, emphasized = true) else Modifier
   val latestOnDismissRequest by rememberUpdatedState(onDismissRequest)
   val maxWidth = customMaxWidth ?:
   if (LocalConfiguration.current.orientation == ORIENTATION_LANDSCAPE) {
@@ -167,9 +176,10 @@ fun PlayerSheet(
           ).windowInsetsPadding(
             WindowInsets.systemBars
               .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-          ).imePadding(),
-      shape = MaterialTheme.shapes.extraLargeIncreased.copy(bottomEnd = ZeroCornerSize, bottomStart = ZeroCornerSize),
-      color = surfaceColor ?: MaterialTheme.colorScheme.surfaceContainerLow,
+          ).imePadding().then(sheetBackdrop),
+      shape = sheetShape,
+      color = if (glass) Color.Transparent else sheetColor,
+      contentColor = MaterialTheme.colorScheme.onSurface,
       tonalElevation = tonalElevation,
       content = {
         BackHandler(
@@ -194,8 +204,8 @@ fun PlayerSheet(
       },
     )
 
-    LaunchedEffect(true) {
-      backgroundAlpha = 0.5f
+    LaunchedEffect(glassMode) {
+      backgroundAlpha = if (glassMode == KangGlassMode.Clear) 0.34f else 0.5f
     }
 
     LaunchedEffect(anchoredDraggableState) {

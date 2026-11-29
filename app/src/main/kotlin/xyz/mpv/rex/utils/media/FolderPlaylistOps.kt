@@ -3,6 +3,7 @@ package xyz.mpv.rex.utils.media
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import xyz.mpv.rex.domain.network.smbShareName
 import android.os.Build
 import android.os.Parcelable
 import android.util.Log
@@ -34,6 +35,7 @@ object FolderPlaylistOps : KoinComponent {
   private val networkRepository: NetworkRepository by inject()
 
   private const val SMB_SCHEME = "smb://"
+  private const val ENCODED_SMB_PATH_SUFFIX = "#kang-encoded-path"
 
   /**
    * Generates a playlist of URIs in the same folder as [currentPath].
@@ -241,16 +243,21 @@ object FolderPlaylistOps : KoinComponent {
         }
     } ?: 0
 
-    val titles = rawList.mapIndexed { index, uri ->
+    val items = rawList.mapIndexedNotNull { index, uri ->
+      if (uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) return@mapIndexedNotNull null
+      index to uri
+    }
+    if (items.isEmpty()) return null
+    val titles = items.map { (index, uri) ->
       rawNames?.getOrNull(index)?.takeIf { it.isNotBlank() }
         ?: uri.lastPathSegment?.takeIf { it.isNotBlank() }
         ?: "Video ${index + 1}"
     }
 
     return ExternalPlaylist(
-      items = rawList,
+      items = items.map { it.second },
       titles = titles,
-      initialIndex = initialIndex,
+      initialIndex = items.indexOfFirst { it.first == initialIndex }.coerceAtLeast(0),
       isExplicit = isExplicit,
     )
   }
@@ -396,8 +403,11 @@ object FolderPlaylistOps : KoinComponent {
     } else ""
     val effectivePort = (parsed?.port?.takeIf { it > 0 } ?: connection.port).takeIf { it > 0 && it != 445 }
     val portPart = if (effectivePort != null) ":$effectivePort" else ""
-    val base = "$SMB_SCHEME$authPart${connection.host}$portPart/${connection.path.trim('/')}/"
-    return Result.success(siblings.map { (base + it.path).toUri() } to index)
+    val host = connection.host.let { if (':' in it && !it.startsWith('[')) "[$it]" else it }
+    val base = "$SMB_SCHEME$authPart$host$portPart/${Uri.encode(connection.smbShareName)}/"
+    return Result.success(siblings.map {
+      (base + Uri.encode(it.path.trimStart('/'), "/") + ENCODED_SMB_PATH_SUFFIX).toUri()
+    } to index)
   }
 
   internal data class SmbPath(
@@ -419,7 +429,8 @@ object FolderPlaylistOps : KoinComponent {
    */
   internal fun parseSmbPath(raw: String): SmbPath? {
     if (!raw.startsWith(SMB_SCHEME, ignoreCase = true)) return null
-    val rest = raw.substring(SMB_SCHEME.length)
+    val isEncoded = raw.endsWith(ENCODED_SMB_PATH_SUFFIX)
+    val rest = raw.removeSuffix(ENCODED_SMB_PATH_SUFFIX).substring(SMB_SCHEME.length)
     val authority = rest.substringBefore('/')
     if (authority.isEmpty()) return null
     val onShare = rest.substringAfter('/', "")
@@ -467,8 +478,8 @@ object FolderPlaylistOps : KoinComponent {
 
     return SmbPath(
       host = host,
-      share = share,
-      filePath = filePath,
+      share = if (isEncoded) Uri.decode(share) else share,
+      filePath = if (isEncoded) Uri.decode(filePath) else filePath,
       port = port,
       username = username,
       password = password,

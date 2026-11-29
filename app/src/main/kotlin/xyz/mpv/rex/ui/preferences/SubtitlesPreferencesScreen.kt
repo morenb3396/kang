@@ -203,7 +203,6 @@ object SubtitlesPreferencesScreen : Screen {
           item {
             val preferredLanguages by preferences.preferredLanguages.collectAsState()
             val disableByDefault by preferences.disableSubtitlesByDefault.collectAsState()
-            val autoload by preferences.autoloadMatchingSubtitles.collectAsState()
             val overrideAss by preferences.overrideAssSubs.collectAsState()
             val scaleByWindow by preferences.scaleByWindow.collectAsState()
             val forceLtr by preferences.forceLtr.collectAsState()
@@ -270,23 +269,6 @@ object SubtitlesPreferencesScreen : Screen {
                   summary = {
                     Text(
                       stringResource(R.string.pref_subtitles_disable_by_default_summary),
-                      color = MaterialTheme.colorScheme.outline,
-                    )
-                  },
-                )
-              }
-
-              GroupedPreferenceCard(
-                position = GroupPosition.MIDDLE,
-                highlightKey = R.string.pref_subtitles_autoload_title,
-              ) {
-                SwitchPreference(
-                  value = autoload,
-                  onValueChange = { preferences.autoloadMatchingSubtitles.set(it) },
-                  title = { Text(stringResource(R.string.pref_subtitles_autoload_title)) },
-                  summary = {
-                    Text(
-                      stringResource(R.string.pref_subtitles_autoload_summary),
                       color = MaterialTheme.colorScheme.outline,
                     )
                   },

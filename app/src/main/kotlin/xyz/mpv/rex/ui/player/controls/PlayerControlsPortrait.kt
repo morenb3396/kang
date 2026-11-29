@@ -140,15 +140,14 @@ fun TopPlayerControlsPortrait(
 @Composable
 fun TopRightPlayerControlsPortrait(
   onOpenSheet: (Sheets) -> Unit,
-  onOpenPanel: (Panels) -> Unit,
 ) {
   ControlsGroup(
     shape = RoundedCornerShape(16.dp),
   ) {
+    SmbReadRate()
     ControlsButton(
       icon = Icons.Default.MoreVert,
       onClick = { onOpenSheet(Sheets.More) },
-      onLongClick = { onOpenPanel(Panels.VideoFilters) },
       modifier = Modifier.size(38.dp),
     )
   }

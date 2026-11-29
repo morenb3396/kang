@@ -6,9 +6,33 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkProtocol
+import xyz.mpv.rex.domain.network.smbInitialPath
+import xyz.mpv.rex.domain.network.smbShareName
+import xyz.mpv.rex.kang.server.ServerConfigCodec
 import xyz.mpv.rex.ui.browser.networkstreaming.proxy.NetworkStreamingProxy
 
 class SmbPathParseTest {
+  @Test
+  fun `server export preserves Chinese share and initial path`() {
+    val connection = NetworkConnection(
+      name = "家庭存储",
+      protocol = NetworkProtocol.SMB,
+      host = "nas.local",
+      port = 445,
+      path = "媒体\\子目录 #+%20",
+    )
+    val restored = ServerConfigCodec.decode(ServerConfigCodec.encode(listOf(connection))).single()
+    assertEquals("媒体", restored.smbShareName)
+    assertEquals("子目录 #+%20", restored.smbInitialPath)
+  }
+
+  @Test
+  fun `parses literal special characters in raw Chinese SMB paths`() {
+    val parsed = FolderPlaylistOps.parseSmbPath("smb://nas.local/媒体/子目录/照片 #+%20.mp4")
+    assertEquals("媒体", parsed?.share)
+    assertEquals("子目录/照片 #+%20.mp4", parsed?.filePath)
+  }
+
   @Test
   fun `parses the raw unencoded path MiXplorer sends`() {
     val raw = "smb://192.168.0.2/useless/Videos/EXT/Sample.Movie.2026.Director." +

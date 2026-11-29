@@ -14,6 +14,7 @@ class MpvEventDispatcher(
     fun onVideoDimensionChanged(property: String, value: Long)
     fun onVideoAspectChanged(aspect: Double)
     fun onPauseStateChanged(isPaused: Boolean)
+    fun onCachePauseChanged(isBuffering: Boolean)
     fun onEofReached(isEof: Boolean)
     fun onLuaInvocation(property: String, value: String)
     fun onStartFile()
@@ -35,6 +36,7 @@ class MpvEventDispatcher(
   fun dispatchProperty(property: String, value: Boolean) {
     when (property) {
       "pause" -> listener.onPauseStateChanged(value)
+      "paused-for-cache" -> listener.onCachePauseChanged(value)
       "eof-reached" -> listener.onEofReached(value)
     }
   }

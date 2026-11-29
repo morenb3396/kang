@@ -1,5 +1,9 @@
 package xyz.mpv.rex.ui.browser.cards
 
+import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.LocalKangGlassMode
+import xyz.mpv.rex.ui.theme.kangGlass
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -10,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -138,6 +143,9 @@ fun BaseMediaCard(
     )
     val cardShape = RoundedCornerShape(animatedCornerRadius)
     val thumbnailShape = RoundedCornerShape(14.dp)
+    val glass = if (!isSelected && LocalKangGlassMode.current != KangGlassMode.Off) {
+        Modifier.kangGlass(cardShape, MaterialTheme.colorScheme.surfaceContainerLow)
+    } else Modifier
 
     Card(
         modifier = modifier
@@ -148,6 +156,7 @@ fun BaseMediaCard(
                 scaleY = selectionScale
             }
             .clip(cardShape)
+            .then(glass)
             .background(cardBackground)
             .combinedClickable(
                 onClick = onClick,
@@ -198,7 +207,7 @@ fun BaseMediaCard(
                             bitmap = thumbnail,
                             contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
+                            contentScale = ContentScale.Fit
                         )
                     } else if (thumbnailIcon != null) {
                         thumbnailIcon()
@@ -339,7 +348,7 @@ fun BaseMediaCard(
                             bitmap = thumbnail,
                             contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
+                            contentScale = ContentScale.Fit
                         )
                     } else if (thumbnailIcon != null) {
                         thumbnailIcon()
@@ -406,9 +415,10 @@ fun BaseMediaCard(
                             isWatched -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                             else -> MaterialTheme.colorScheme.onSurface
                         },
-                        maxLines = maxTitleLines,
+                        maxLines = if (maxTitleLines <= 2) 1 else maxTitleLines,
                         overflow = TextOverflow.Ellipsis,
                         fontWeight = if (shouldHighlight) FontWeight.Black else FontWeight.Normal,
+                        modifier = if (maxTitleLines <= 2) Modifier.basicMarquee() else Modifier,
                     )
 
                     if (infoContent != null) {

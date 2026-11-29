@@ -97,14 +97,14 @@ object LocaleHelper {
   fun getSavedLanguageCode(context: Context): String {
     val prefs = PreferenceManager.getDefaultSharedPreferences(context)
     val saved = prefs.getString(PREF_KEY_APP_LANGUAGE, null)
-    if (saved != null) return saved
+    if (saved == "zh-CN") return saved
 
     val appLocales = AppCompatDelegate.getApplicationLocales()
     if (!appLocales.isEmpty) {
       val tag = appLocales.toLanguageTags()
-      return mapTagToCode(tag)
+      if (mapTagToCode(tag) == "zh-CN") return "zh-CN"
     }
-    return ""
+    return "zh-CN"
   }
 
   fun getCurrentLanguage(context: Context): AppLanguage {

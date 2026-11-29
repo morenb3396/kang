@@ -113,9 +113,6 @@ object GesturePreferencesScreen : Screen {
             val pinchToZoomGesture by playerPreferences.pinchToZoomGesture.collectAsState()
             val panAndZoomEnabled by playerPreferences.panAndZoomEnabled.collectAsState()
             val horizontalSwipeToSeek by playerPreferences.horizontalSwipeToSeek.collectAsState()
-            val swipeToSubtitleSeek by playerPreferences.swipeToSubtitleSeek.collectAsState()
-            val moveSubtitleByDragging by playerPreferences.moveSubtitleByDragging.collectAsState()
-            val pinchToResizeSubtitle by playerPreferences.pinchToResizeSubtitle.collectAsState()
             val horizontalSwipeSensitivity by playerPreferences.horizontalSwipeSensitivity.collectAsState()
             val holdForMultipleSpeed by playerPreferences.holdForMultipleSpeed.collectAsState()
             val longPressSpeedMemoryMode by playerPreferences.longPressSpeedMemoryMode.collectAsState()
@@ -193,7 +190,7 @@ object GesturePreferencesScreen : Screen {
                   summary = {
                     val sensitivityPercent = (horizontalSwipeSensitivity * 1000).toInt()
                     Text(
-                      "Current: ${sensitivityPercent}/100 (${if (sensitivityPercent < 30) "Low" else if (sensitivityPercent < 55) "Medium" else "High"})",
+                      "当前：${sensitivityPercent}/100（${if (sensitivityPercent < 30) "低" else if (sensitivityPercent < 55) "中" else "高"}）",
                       color = MaterialTheme.colorScheme.outline,
                     )
                   },
@@ -202,41 +199,8 @@ object GesturePreferencesScreen : Screen {
                 )
               }
 
-              GroupedPreferenceCard(
-                position = GroupPosition.MIDDLE,
-                highlightKey = R.string.pref_player_gestures_swipe_to_subtitle_seek_title,
-              ) {
-                SwitchPreference(
-                  value = swipeToSubtitleSeek,
-                  onValueChange = playerPreferences.swipeToSubtitleSeek::set,
-                  title = { Text(stringResource(R.string.pref_player_gestures_swipe_to_subtitle_seek_title)) },
-                  summary = { Text(stringResource(R.string.pref_player_gestures_swipe_to_subtitle_seek_summary)) },
-                )
-              }
 
-              GroupedPreferenceCard(
-                position = GroupPosition.MIDDLE,
-                highlightKey = R.string.pref_player_gestures_move_subtitle_by_dragging_title,
-              ) {
-                SwitchPreference(
-                  value = moveSubtitleByDragging,
-                  onValueChange = playerPreferences.moveSubtitleByDragging::set,
-                  title = { Text(stringResource(R.string.pref_player_gestures_move_subtitle_by_dragging_title)) },
-                  summary = { Text(stringResource(R.string.pref_player_gestures_move_subtitle_by_dragging_summary)) },
-                )
-              }
 
-              GroupedPreferenceCard(
-                position = GroupPosition.MIDDLE,
-                highlightKey = R.string.pref_player_gestures_pinch_to_resize_subtitle_title,
-              ) {
-                SwitchPreference(
-                  value = pinchToResizeSubtitle,
-                  onValueChange = playerPreferences.pinchToResizeSubtitle::set,
-                  title = { Text(stringResource(R.string.pref_player_gestures_pinch_to_resize_subtitle_title)) },
-                  summary = { Text(stringResource(R.string.pref_player_gestures_pinch_to_resize_subtitle_summary)) },
-                )
-              }
 
               GroupedPreferenceCard(
                 position = GroupPosition.MIDDLE,

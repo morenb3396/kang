@@ -53,6 +53,7 @@ import xyz.mpv.rex.utils.update.UpdateViewModel
 import xyz.mpv.rex.ui.browser.MainScreen
 import xyz.mpv.rex.ui.theme.DarkMode
 import xyz.mpv.rex.ui.theme.MpvexTheme
+import xyz.mpv.rex.kang.recording.FlightClockOverlay
 import xyz.mpv.rex.ui.utils.LocalBackStack
 import xyz.mpv.rex.ui.utils.navigateBack
 import xyz.mpv.rex.utils.permission.PermissionUtils
@@ -145,7 +146,10 @@ class MainActivity : FragmentActivity() {
               androidx.compose.material3.Text("kang 已锁定")
             }
           } else {
-            Navigator()
+            Box(Modifier.fillMaxSize()) {
+              Navigator()
+              FlightClockOverlay()
+            }
           }
         }
       }

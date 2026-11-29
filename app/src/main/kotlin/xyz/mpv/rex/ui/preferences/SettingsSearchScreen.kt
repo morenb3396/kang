@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import xyz.mpv.rex.R
+import xyz.mpv.rex.kang.ui.kangSettingsSearch
 import xyz.mpv.rex.presentation.Screen
 import xyz.mpv.rex.ui.utils.LocalBackStack
 import xyz.mpv.rex.ui.utils.navigateBack
@@ -62,9 +63,13 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 object SettingsSearchScreen : Screen {
-    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    override fun Content() {
+    override fun Content() = SettingsSearchContent(kangOnly = false)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SettingsSearchContent(kangOnly: Boolean) {
         val context = LocalContext.current
         val backstack = LocalBackStack.current
         val keyboardController = LocalSoftwareKeyboardController.current
@@ -74,10 +79,9 @@ object SettingsSearchScreen : Screen {
             mutableStateOf(TextFieldValue(""))
         }
 
-        val searchResults = remember(searchQuery.text) {
-            SearchablePreferences.search(searchQuery.text) { resId ->
-                context.getString(resId)
-            }
+        val searchResults = remember(searchQuery.text, kangOnly, context) {
+            if (kangOnly) kangSettingsSearch(searchQuery.text, context::getString)
+            else SearchablePreferences.search(searchQuery.text, context::getString)
         }
 
         // Auto-focus the search field and position cursor at the end (right side) of text
@@ -148,7 +152,7 @@ object SettingsSearchScreen : Screen {
                             IconButton(onClick = { searchQuery = TextFieldValue("") }) {
                                 Icon(
                                     imageVector = Icons.Outlined.Clear,
-                                    contentDescription = "Clear",
+                                    contentDescription = "清空",
                                     tint = MaterialTheme.colorScheme.outline,
                                 )
                             }
@@ -227,10 +231,12 @@ object SettingsSearchScreen : Screen {
                                 preference = preference,
                                 onClick = {
                                     keyboardController?.hide()
-                                    PreferenceHighlightManager.requestHighlight(
-                                        key = preference.titleRes ?: preference.title,
-                                        targetIndex = preference.targetIndex
-                                    )
+                                    if (!kangOnly || preference.titleRes != null) {
+                                        PreferenceHighlightManager.requestHighlight(
+                                            key = preference.titleRes ?: preference.title,
+                                            targetIndex = preference.targetIndex
+                                        )
+                                    }
                                     backstack.add(preference.screen)
                                 }
                             )
@@ -239,7 +245,6 @@ object SettingsSearchScreen : Screen {
                 }
             }
         }
-    }
 }
 
 @Composable

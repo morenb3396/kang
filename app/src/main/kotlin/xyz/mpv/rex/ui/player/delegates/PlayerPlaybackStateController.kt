@@ -339,7 +339,7 @@ class PlayerPlaybackStateController(
     MPVLib.setPropertyDouble("sub-speed", state.subSpeed)
 
     // Restore orientation if in Smart mode
-    if (activity.playerPreferences.orientation.get() == PlayerOrientation.Smart && state.savedOrientation != null) {
+    if (activity.playbackOrientation.value == PlayerOrientation.Smart && state.savedOrientation != null) {
       withContext(Dispatchers.Main) {
         activity.requestedOrientation = state.savedOrientation
         activity.isOrientationRestored = true

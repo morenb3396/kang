@@ -2,7 +2,6 @@ package xyz.mpv.rex.ui.player.controls.components.sheets
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
-import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
@@ -83,10 +82,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import xyz.mpv.rex.R
-import xyz.mpv.rex.domain.anime4k.Anime4KManager
 import xyz.mpv.rex.preferences.AdvancedPreferences
 import xyz.mpv.rex.preferences.AppearancePreferences
-import xyz.mpv.rex.preferences.DecoderPreferences
 import xyz.mpv.rex.preferences.GesturePreferences
 import xyz.mpv.rex.preferences.PlayerButton
 import xyz.mpv.rex.preferences.PlayerPreferences
@@ -105,7 +102,6 @@ import xyz.mpv.rex.ui.player.PlayerOrientation
 import xyz.mpv.rex.ui.player.PlaybackControlsPosition
 import `is`.xyz.mpv.*
 import kotlinx.collections.immutable.persistentListOf
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import kotlin.math.abs
@@ -113,11 +109,7 @@ import kotlin.math.abs
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun MoreSheet(
-  remainingTime: Int,
-  onStartTimer: (Int) -> Unit,
   onDismissRequest: () -> Unit,
-  onEnterFiltersPanel: () -> Unit,
-  onAnime4KChanged: () -> Unit = {},
   viewModel: PlayerViewModel,
   onShowSheet: (Sheets) -> Unit,
   modifier: Modifier = Modifier,
@@ -213,14 +205,7 @@ fun MoreSheet(
           )
           1 -> AestheticsTab()
           2 -> GesturesTab()
-          3 -> SettingsTab(
-            remainingTime = remainingTime,
-            onStartTimer = onStartTimer,
-            onEnterFiltersPanel = onEnterFiltersPanel,
-            onAnime4KChanged = onAnime4KChanged,
-            onDismissRequest = onDismissRequest,
-            onShowSheet = onShowSheet,
-          )
+          3 -> SettingsTab()
           4 -> InteractionTab()
         }
       }
@@ -232,27 +217,9 @@ fun MoreSheet(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsTab(
-  remainingTime: Int,
-  onStartTimer: (Int) -> Unit,
-  onEnterFiltersPanel: () -> Unit,
-  onAnime4KChanged: () -> Unit,
-  onDismissRequest: () -> Unit,
-  onShowSheet: (Sheets) -> Unit,
-) {
+private fun SettingsTab() {
   val advancedPreferences = koinInject<AdvancedPreferences>()
-  val decoderPreferences = koinInject<DecoderPreferences>()
-  val anime4kManager = koinInject<Anime4KManager>()
   val statisticsPage by advancedPreferences.enabledStatisticsPage.collectAsState()
-
-  val enableAnime4K by decoderPreferences.enableAnime4K.collectAsState()
-  val anime4kMode by decoderPreferences.anime4kMode.collectAsState()
-  val anime4kQuality by decoderPreferences.anime4kQuality.collectAsState()
-  val gpuNext by decoderPreferences.gpuNext.collectAsState()
-  val useVulkan by decoderPreferences.useVulkan.collectAsState()
-
-  val scope = rememberCoroutineScope()
-  val activity = LocalContext.current as PlayerActivity
 
   Column(
     modifier =
@@ -262,48 +229,10 @@ fun SettingsTab(
         .verticalScroll(rememberScrollState()),
     verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.smaller),
   ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = stringResource(id = R.string.player_sheets_more_title),
-          style = MaterialTheme.typography.titleLarge,
-        )
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          TextButton(onClick = { onShowSheet(Sheets.SleepTimer) }) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-            ) {
-              Icon(imageVector = Icons.Outlined.Timer, contentDescription = null)
-              Text(
-                text =
-                  if (remainingTime == 0) {
-                    stringResource(R.string.timer_title)
-                  } else {
-                    stringResource(
-                      R.string.timer_remaining,
-                      DateUtils.formatElapsedTime(remainingTime.toLong()),
-                    )
-                  },
-              )
-            }
-          }
-          TextButton(onClick = onEnterFiltersPanel) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-            ) {
-              Icon(imageVector = Icons.Default.Tune, contentDescription = null)
-              Text(text = stringResource(id = R.string.player_sheets_filters_title))
-            }
-          }
-        }
-      }
+      Text(
+        text = stringResource(R.string.player_sheets_more_title),
+        style = MaterialTheme.typography.titleLarge,
+      )
 
       Spacer(modifier = Modifier.height(MaterialTheme.spacing.extraSmall))
 
@@ -342,114 +271,6 @@ fun SettingsTab(
         }
       }
 
-      // Shaders Controls
-      if (enableAnime4K && (!gpuNext || useVulkan)) {
-        // Auto-detect resolution to disable for 4K+
-        val width = MPVLib.getPropertyInt("video-params/w") ?: 0
-        val height = MPVLib.getPropertyInt("video-params/h") ?: 0
-        val isHighRes = width >= 3840 || height >= 2160
-
-        // Presets (Mode) - Now on Top
-        Text(
-            text = stringResource(R.string.anime4k_mode_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
-
-        if (isHighRes) {
-            Text(
-                text = stringResource(R.string.anime4k_not_available_high_res),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(bottom = 4.dp)
-            )
-        }
-
-        LazyRow(
-          horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.smaller),
-        ) {
-          items(Anime4KManager.Mode.entries) { mode ->
-            FilterChip(
-              label = { Text(stringResource(mode.titleRes)) },
-              selected = anime4kMode == mode.name,
-              enabled = !isHighRes,
-              leadingIcon = null,
-              onClick = {
-                decoderPreferences.anime4kMode.set(mode.name)
-
-                // Apply shaders immediately (runtime change)
-                scope.launch(Dispatchers.IO) {
-                  runCatching {
-                    val qualityStr = decoderPreferences.anime4kQuality.get()
-                    val quality = try {
-                      Anime4KManager.Quality.valueOf(qualityStr)
-                    } catch (e: IllegalArgumentException) {
-                      Anime4KManager.Quality.BALANCED
-                    }
-                    val currentMode = try {
-                        Anime4KManager.Mode.valueOf(mode.name)
-                    } catch (e: IllegalArgumentException) {
-                        Anime4KManager.Mode.OFF
-                    }
-
-                    val shaderChain = anime4kManager.getShaderChain(currentMode, quality)
-
-                    // Use setPropertyString for runtime changes
-                    MPVLib.setPropertyString("glsl-shaders", if (shaderChain.isNotEmpty()) shaderChain else "")
-                    // Restart ambient mode if it was ON (Anime4K reset wiped it)
-                    onAnime4KChanged()
-                  }
-                }
-              }
-            )
-          }
-        }
-
-        Text(
-            text = stringResource(R.string.anime4k_quality_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
-        LazyRow(
-          horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.smaller),
-        ) {
-          items(Anime4KManager.Quality.entries) { quality ->
-             FilterChip(
-              label = { Text(stringResource(quality.titleRes)) },
-              selected = anime4kQuality == quality.name,
-              enabled = anime4kMode != "OFF" && !isHighRes,
-              leadingIcon = null,
-              onClick = {
-                decoderPreferences.anime4kQuality.set(quality.name)
-
-                // Apply shaders immediately (runtime change)
-                scope.launch(Dispatchers.IO) {
-                  runCatching {
-                    val modeStr = decoderPreferences.anime4kMode.get()
-                    val modeEnum = try {
-                      Anime4KManager.Mode.valueOf(modeStr)
-                    } catch (e: IllegalArgumentException) {
-                      Anime4KManager.Mode.OFF
-                    }
-                    val currentQuality = try {
-                        Anime4KManager.Quality.valueOf(quality.name)
-                    } catch (e: IllegalArgumentException) {
-                        Anime4KManager.Quality.BALANCED
-                    }
-
-                    val shaderChain = anime4kManager.getShaderChain(modeEnum, currentQuality)
-
-                    // Use setPropertyString for runtime changes
-                    MPVLib.setPropertyString("glsl-shaders", if (shaderChain.isNotEmpty()) shaderChain else "")
-                    // Restart ambient mode if it was ON (Anime4K reset wiped it)
-                    onAnime4KChanged()
-                  }
-                }
-              }
-            )
-          }
-        }
-      }
   }
 }
 
@@ -565,7 +386,7 @@ fun ControlsTab(
   val aspect by viewModel.videoAspect.collectAsState()
 
   val activity = LocalContext.current as PlayerActivity
-  val mpvDecoder by MPVLib.propString["hwdec-current"].collectAsState("")
+  val mpvDecoder by MPVLib.propString["hwdec"].collectAsState("")
   val decoder by remember { derivedStateOf { xyz.mpv.rex.ui.player.Decoder.getDecoderFromValue(mpvDecoder ?: "auto") } }
 
   val mediaTitle by remember(activity) {
@@ -1011,8 +832,8 @@ private fun InteractionSwitch(
 
 @Composable
 private fun OrientationPreferenceItem() {
-  val playerPreferences = koinInject<PlayerPreferences>()
-  val orientation by playerPreferences.orientation.collectAsState()
+  val activity = LocalContext.current as? PlayerActivity ?: return
+  val orientation by activity.playbackOrientation.collectAsState()
   var showDialog by remember { mutableStateOf(false) }
 
   Surface(
@@ -1026,7 +847,7 @@ private fun OrientationPreferenceItem() {
         .clickable { showDialog = true },
       headlineContent = {
         Text(
-          text = stringResource(R.string.pref_player_orientation),
+          text = "当前视频方向",
           style = MaterialTheme.typography.bodyLarge
         )
       },
@@ -1050,7 +871,7 @@ private fun OrientationPreferenceItem() {
   if (showDialog) {
     AlertDialog(
       onDismissRequest = { showDialog = false },
-      title = { Text(stringResource(R.string.pref_player_orientation)) },
+      title = { Text("当前视频方向") },
       text = {
         Column(
           modifier = Modifier
@@ -1062,7 +883,7 @@ private fun OrientationPreferenceItem() {
               modifier = Modifier
                 .fillMaxWidth()
                 .clickable {
-                  playerPreferences.orientation.set(mode)
+                  activity.selectPlaybackOrientation(mode)
                   showDialog = false
                 }
                 .padding(vertical = 12.dp, horizontal = 8.dp),

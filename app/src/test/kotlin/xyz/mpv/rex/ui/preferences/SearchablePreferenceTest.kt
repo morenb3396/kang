@@ -143,27 +143,16 @@ class SearchablePreferenceTest {
     }
 
     @Test
-    fun `searching RexShorts finds shorts preferences`() {
-        val results = SearchablePreferences.search("Shorts", stringResolver)
-        assertFalse(results.isEmpty())
-
-        val foundEnableShorts = results.any { it.titleRes == R.string.pref_enable_rexshorts }
-        val foundAutoSwipe = results.any { it.titleRes == R.string.pref_auto_swipe_shorts }
-        val foundShortsCategory = results.any { it.titleRes == R.string.pref_category_rexshorts_settings }
-
-        assertTrue("Expected pref_enable_rexshorts in results", foundEnableShorts)
-        assertTrue("Expected pref_auto_swipe_shorts in results", foundAutoSwipe)
-        assertTrue("Expected RexShorts category in results", foundShortsCategory)
-    }
-
-    @Test
-    fun `searching Auto swipe finds auto swipe shorts preference`() {
-        val results = SearchablePreferences.search("Auto swipe", stringResolver)
-        assertFalse(results.isEmpty())
-
-        val first = results.first()
-        assertEquals(R.string.pref_auto_swipe_shorts, first.titleRes)
-        assertEquals(ShortsPreferencesScreen, first.screen)
+    fun `obsolete tab switches and short video options are absent from search`() {
+        val all = SearchablePreferences.allPreferences
+        assertFalse(all.any { it.screen == ShortsPreferencesScreen })
+        assertFalse(all.any {
+            it.titleRes in setOf(
+                R.string.pref_appearance_hide_play_fab_show_in_header_title,
+                R.string.pref_appearance_tab_you_title,
+                R.string.pref_appearance_tab_network_title,
+            )
+        })
     }
 
     @Test
@@ -290,15 +279,8 @@ class SearchablePreferenceTest {
     }
 
     @Test
-    fun `searching Background Playback finds player background playback preference`() {
-        val results = SearchablePreferences.search("Background playback", stringResolver)
-        assertFalse(results.isEmpty())
-
-        val match = results.firstOrNull { it.titleRes == R.string.pref_player_background_playback }
-        assertNotNull("Expected pref_player_background_playback in results", match)
-        assertEquals(PlayerPreferencesScreen, match?.screen)
-        assertEquals(3, match?.targetIndex)
-        assertEquals("Player", match?.category)
+    fun `removed background playback preference is absent from search`() {
+        assertFalse(SearchablePreferences.allPreferences.any { it.titleRes == R.string.pref_player_background_playback })
     }
 
     @Test
@@ -337,12 +319,6 @@ class SearchablePreferenceTest {
             autoResumeResults.any { it.titleRes == R.string.pref_player_auto_resume_on_ask_title }
         )
 
-        val rexShortsResults = SearchablePreferences.search("rex-shorts", stringResolver)
-        assertFalse("Expected results for rex-shorts", rexShortsResults.isEmpty())
-        assertTrue(
-            "Expected RexShorts in results",
-            rexShortsResults.any { it.titleRes == R.string.pref_category_rexshorts_settings }
-        )
     }
 
     @Test

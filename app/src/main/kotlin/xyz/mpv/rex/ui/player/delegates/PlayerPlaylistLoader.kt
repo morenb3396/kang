@@ -529,7 +529,7 @@ class PlayerPlaylistLoader(
 
     if (networkFilePath != null && networkConnectionId != -1L) {
       // For network files via proxy: use connection ID + file path for stable identifier
-      val identifier = "network_${networkConnectionId}_${networkFilePath.hashCode()}"
+      val identifier = xyz.mpv.rex.domain.network.SmbMediaReference.mediaIdentifier(networkConnectionId, networkFilePath)
       Log.d(
         TAG,
         "Using network file identifier: $identifier (connection: $networkConnectionId, path: $networkFilePath)",

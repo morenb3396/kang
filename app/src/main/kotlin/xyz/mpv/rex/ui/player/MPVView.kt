@@ -352,6 +352,7 @@ class MPVView(
       "speed" to MPVLib.MpvFormat.MPV_FORMAT_DOUBLE,
       "chapter" to MPVLib.MpvFormat.MPV_FORMAT_INT64,
       "volume" to MPVLib.MpvFormat.MPV_FORMAT_INT64,
+      "hwdec" to MPVLib.MpvFormat.MPV_FORMAT_STRING,
       "hwdec-current" to MPVLib.MpvFormat.MPV_FORMAT_STRING,
       "media-title" to MPVLib.MpvFormat.MPV_FORMAT_STRING,
       "path" to MPVLib.MpvFormat.MPV_FORMAT_STRING,

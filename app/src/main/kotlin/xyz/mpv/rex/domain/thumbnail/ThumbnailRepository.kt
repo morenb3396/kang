@@ -9,6 +9,10 @@ import xyz.mpv.rex.domain.media.model.Video
 import xyz.mpv.rex.utils.media.MediaInfoOps
 import xyz.mpv.rex.ui.browser.networkstreaming.proxy.NetworkStreamingProxy
 import xyz.mpv.rex.domain.network.NetworkConnection
+import xyz.mpv.rex.domain.network.NetworkProtocol
+import xyz.mpv.rex.domain.network.SmbMediaReference
+import xyz.mpv.rex.kang.catalog.MediaKinds
+import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
 import xyz.mpv.rex.domain.thumbnail.isMostlySolidThumbnail
 import xyz.mpv.rex.domain.thumbnail.scaleToThumbnailMax
 import xyz.mpv.rex.utils.storage.FileTypeUtils
@@ -37,6 +41,7 @@ import kotlin.math.max
 class ThumbnailRepository(
   private val context: Context,
   customMemoryCache: LruCache<String, Bitmap>? = null,
+  private val networkRepository: xyz.mpv.rex.repository.NetworkRepository? = null,
 ) {
   private val appearancePreferences by lazy { 
     org.koin.java.KoinJavaComponent.get<xyz.mpv.rex.preferences.AppearancePreferences>(
@@ -123,6 +128,38 @@ class ThumbnailRepository(
     forceFirstFrame: Boolean = false,
   ): Bitmap? =
     withContext(Dispatchers.IO) {
+      if (video.path.startsWith("${SmbMediaReference.SCHEME}://")) {
+        val reference = SmbMediaReference.fromUri(video.uri) ?: return@withContext null
+        getThumbnailViaProxyFromMemory(reference.connectionId, reference.path, widthPx)?.let {
+          return@withContext it
+        }
+        val repository = networkRepository ?: return@withContext null
+        val connection = repository.getConnectionById(reference.connectionId)
+          ?.takeIf { it.protocol == NetworkProtocol.SMB } ?: return@withContext null
+        if (MediaKinds.isImage(reference.path)) {
+          if (!appearancePreferences.showNetworkThumbnails.get()) return@withContext null
+          return@withContext try {
+            loadSmbImageBitmap(repository, connection, reference.path, widthPx.coerceAtLeast(256)).also { bitmap ->
+              val imageKey = networkProxyThumbnailKey(reference.connectionId, reference.path, widthPx)
+              synchronized(memoryCache) {
+                memoryCache.put(imageKey, bitmap)
+                networkMemoryKeys.add(imageKey)
+              }
+            }
+          } catch (cancellation: CancellationException) {
+            throw cancellation
+          } catch (_: Exception) {
+            null
+          }
+        }
+        return@withContext getThumbnailViaProxy(
+          path = reference.path,
+          name = reference.path.substringAfterLast('/'),
+          size = video.size.takeIf { it > 0 } ?: -1L,
+          connection = connection,
+          dimension = widthPx,
+        )
+      }
       val key = thumbnailKey(video, widthPx, heightPx, forceFirstFrame)
 
       if (isNetworkUrl(video.path) && !appearancePreferences.showNetworkThumbnails.get()) {
@@ -273,6 +310,9 @@ class ThumbnailRepository(
     forceFirstFrame: Boolean = false,
   ): Bitmap? =
     withContext(Dispatchers.IO) {
+      if (video.path.startsWith("${SmbMediaReference.SCHEME}://")) {
+        return@withContext getThumbnailFromMemory(video, widthPx, heightPx, forceFirstFrame)
+      }
       if (isNetworkUrl(video.path) && !appearancePreferences.showNetworkThumbnails.get()) {
         return@withContext null
       }
@@ -295,6 +335,10 @@ class ThumbnailRepository(
     heightPx: Int,
     forceFirstFrame: Boolean = false,
   ): Bitmap? {
+    if (video.path.startsWith("${SmbMediaReference.SCHEME}://")) {
+      val reference = SmbMediaReference.fromUri(video.uri) ?: return null
+      return getThumbnailViaProxyFromMemory(reference.connectionId, reference.path, widthPx)
+    }
     if (isNetworkUrl(video.path) && !appearancePreferences.showNetworkThumbnails.get()) {
       return null
     }
@@ -613,6 +657,7 @@ class ThumbnailRepository(
     video: Video,
     dimension: Int,
     targetOffsetsOverride: List<Double>? = null,
+    rejectSolidFrames: Boolean = false,
   ): Bitmap? {
     if (video.isAudio) return null
     
@@ -634,6 +679,10 @@ class ThumbnailRepository(
               dimension,
               useHwDec = false
           ) ?: continue
+          if (rejectSolidFrames && isMostlySolidThumbnail(bmp)) {
+            bmp.recycle()
+            continue
+          }
           return rotateIfNeeded(video, bmp)
         }
         null
@@ -974,6 +1023,7 @@ class ThumbnailRepository(
     video: Video,
     dimension: Int,
     targetOffsetsOverride: List<Long>? = null,
+    rejectSolidFrames: Boolean = false,
   ): Bitmap? = withContext(Dispatchers.IO) {
     val url = video.path.ifBlank { video.uri.toString() }
     val retriever = android.media.MediaMetadataRetriever()
@@ -1007,6 +1057,10 @@ class ThumbnailRepository(
         if (frame == null) continue 
 
         if (isMostlySolidThumbnail(frame)) {
+          if (rejectSolidFrames) {
+            frame.recycle()
+            continue
+          }
           lastSolidBitmap?.recycle()
           lastSolidBitmap = frame
           continue
@@ -1160,7 +1214,7 @@ class ThumbnailRepository(
 
                 val localUrl = proxy.registerStream(
                   streamId = streamId,
-                  connection = connection,
+                  connection = networkRepository?.getConnectionById(connection.id) ?: connection,
                   filePath = path,
                   fileSize = size,
                   mimeType = mimeType,
@@ -1189,10 +1243,15 @@ class ThumbnailRepository(
                     resolution = "",
                   )
 
-                  bitmap = generateWithMediaMetadataRetriever(tempVideo, targetDimension)
+                  bitmap = generateWithMediaMetadataRetriever(tempVideo, targetDimension, rejectSolidFrames = true)
                   if (bitmap == null) {
                     coroutineContext.ensureActive()
-                    bitmap = generateWithFastThumbnails(tempVideo, targetDimension)
+                    bitmap = generateWithFastThumbnails(
+                      tempVideo,
+                      targetDimension,
+                      targetOffsetsOverride = listOf(10.0, 25.0, 0.0),
+                      rejectSolidFrames = true,
+                    )
                   }
                 } finally {
                   proxy.unregisterStream(streamId)

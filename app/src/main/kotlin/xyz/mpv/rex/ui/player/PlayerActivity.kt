@@ -1,24 +1,17 @@
 package xyz.mpv.rex.ui.player
 
-import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.MediaMetadata
 import android.media.session.MediaSession
-import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.IBinder
 import android.os.SystemClock
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.util.Log
 import android.view.KeyEvent
@@ -32,17 +25,22 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
-import xyz.mpv.rex.ui.player.ambient.AmbientGlowOverlay
 import androidx.core.net.toUri
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.documentfile.provider.DocumentFile
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import kotlinx.coroutines.runBlocking
+import xyz.mpv.rex.kang.recording.FlightClockOverlay
+import xyz.mpv.rex.kang.recording.FlightRecording
+import xyz.mpv.rex.kang.recording.flightPlaybackReference
+import xyz.mpv.rex.kang.recording.mpvIsShowingMovingVideo
+import xyz.mpv.rex.utils.media.MediaUtils
 import xyz.mpv.rex.MainActivity
 import xyz.mpv.rex.R
-import xyz.mpv.rex.database.entities.PlaybackStateEntity
 import xyz.mpv.rex.databinding.PlayerLayoutBinding
 import xyz.mpv.rex.domain.playbackstate.repository.PlaybackStateRepository
 import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerStateManager
@@ -56,8 +54,6 @@ import xyz.mpv.rex.preferences.BrowserPreferences
 import xyz.mpv.rex.preferences.GesturePreferences
 import xyz.mpv.rex.preferences.PlayerPreferences
 import xyz.mpv.rex.preferences.SubtitlesPreferences
-import xyz.mpv.rex.preferences.FolderSortType
-import xyz.mpv.rex.preferences.SortOrder
 import xyz.mpv.rex.database.repository.VideoMetadataCacheRepository
 import xyz.mpv.rex.ui.player.controls.PlayerControls
 import xyz.mpv.rex.ui.player.delegates.PlayerAudioController
@@ -72,28 +68,24 @@ import xyz.mpv.rex.ui.player.delegates.PlayerPlaylistLoader
 import xyz.mpv.rex.ui.player.delegates.PlayerSystemUiController
 import xyz.mpv.rex.ui.player.observers.MpvEventDispatcher
 import xyz.mpv.rex.ui.theme.MpvexPlayerTheme
-import xyz.mpv.rex.utils.history.RecentlyPlayedOps
 import xyz.mpv.rex.utils.media.HttpUtils
 import xyz.mpv.rex.utils.media.PlaybackHttpHeaders
-import xyz.mpv.rex.utils.media.SubtitleOps
-import xyz.mpv.rex.utils.media.M3UParser
 import xyz.mpv.rex.utils.media.FolderPlaylistOps
-import xyz.mpv.rex.utils.media.M3UParseResult
 import xyz.mpv.rex.domain.thumbnail.ThumbnailRepository
 import xyz.mpv.rex.domain.thumbnail.isMostlySolidThumbnail
 import xyz.mpv.rex.domain.media.model.Video
 import xyz.mpv.rex.domain.ytdl.model.ResolvedStream
 import xyz.mpv.rex.domain.ytdl.model.VideoQuality
+import xyz.mpv.rex.kang.player.SmbPlaybackBuffer
+import xyz.mpv.rex.kang.player.smbBufferOptions
 import xyz.mpv.rex.utils.media.MediaFormatter
 import xyz.mpv.rex.utils.storage.FileTypeUtils
-import xyz.mpv.rex.utils.storage.FileFilterUtils
-import xyz.mpv.rex.ui.player.SingleActionGesture
 import com.github.k1rakishou.fsaf.FileManager
 import `is`.xyz.mpv.MPVLib
 import `is`.xyz.mpv.MPVNode
-import `is`.xyz.mpv.Utils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -163,7 +155,6 @@ class PlayerActivity :
   private val orientationController by lazy {
     PlayerOrientationController(
       activity = this,
-      playerPreferences = playerPreferences,
       player = player,
     )
   }
@@ -255,7 +246,7 @@ class PlayerActivity :
         val aspect = player.getVideoOutAspect()
         Log.d(TAG, "Video dimension changed: $property, aspect: $aspect")
         pipHelper.updatePictureInPictureParams()
-        val currentOrientation = playerPreferences.orientation.get()
+        val currentOrientation = playbackOrientation.value
         if ((currentOrientation == PlayerOrientation.Video || currentOrientation == PlayerOrientation.Smart) &&
             aspect != null &&
             !orientationController.isUserOverridden) {
@@ -284,7 +275,7 @@ class PlayerActivity :
         Log.d(TAG, "video-params/aspect changed: $outAspect")
         pipHelper.updatePictureInPictureParams()
         val aspectOverride = MPVLib.getPropertyDouble("video-aspect-override") ?: -1.0
-        val currentOrientation = playerPreferences.orientation.get()
+        val currentOrientation = playbackOrientation.value
         if ((currentOrientation == PlayerOrientation.Video || currentOrientation == PlayerOrientation.Smart) && 
             outAspect != null && 
             aspectOverride <= 0.0 &&
@@ -319,10 +310,13 @@ class PlayerActivity :
 
       override fun onStartFile() {
         isReady = false
+        startedCurrentFile = false
+        smbPlaybackBuffer.reset()
         webSubtitlesJob?.cancel()
         webSubtitlesJob = null
 
         if (!isQualitySwitching) {
+          beginPortraitPlayback()
            if (
               playerPreferences.showControlsOnPlay.get() ||
               (!isAutoAdvancing &&
@@ -388,6 +382,7 @@ class PlayerActivity :
       override fun onPlaybackRestart() {
         if (isFinishing || isUserFinishing || player.isExiting || MPVLifecycleLock.isTearingDown.value) return
         player.isExiting = false
+        startedCurrentFile = true
         if (!isReady && !viewModel.isLoadingFile.value && !isAutoAdvancing) {
           isReady = true
         }
@@ -402,6 +397,15 @@ class PlayerActivity :
             }
           }
         }
+      }
+
+      override fun onCachePauseChanged(isBuffering: Boolean) {
+        if (!isBuffering || !startedCurrentFile || !isReady || player.isExiting || isFinishing) return
+        if (MPVLib.getPropertyBoolean("seeking") == true) return
+        val path = MPVLib.getPropertyString("path") ?: return
+        if (!NetworkStreamingProxy.isRegisteredStream(path, xyz.mpv.rex.domain.network.NetworkProtocol.SMB)) return
+        val seconds = smbPlaybackBuffer.onUnderrun(SystemClock.elapsedRealtime())
+        safeSetPropertyString("file-local-options/cache-pause-wait", seconds.toString())
       }
     })
   }
@@ -535,6 +539,8 @@ class PlayerActivity :
   private var currentActiveWebSubtitles: Map<String, String>? = null
   private var currentResolvedStream: ResolvedStream? = null
   private var isQualitySwitching = false
+  private var startedCurrentFile = false
+  private val smbPlaybackBuffer = SmbPlaybackBuffer()
   private var webSubtitlesJob: kotlinx.coroutines.Job? = null
   internal var isOrientationRestored: Boolean
     get() = orientationController.isOrientationRestored
@@ -616,6 +622,7 @@ class PlayerActivity :
     @Suppress("DEPRECATION")
     overridePendingTransition(android.R.anim.fade_in, 0)
     super.onCreate(savedInstanceState)
+    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     setContentView(binding.root)
 
     pendingIntentExtras = true
@@ -633,6 +640,7 @@ class PlayerActivity :
     setupAudio()
     setupBackPressHandler()
     setupPlayerControls()
+    monitorFlightPlayback()
     setupPipHelper()
     setupMediaSession()
 
@@ -752,7 +760,7 @@ class PlayerActivity :
     }
     if (fileName.isBlank()) {
       val mpvTitle = runCatching { MPVLib.getPropertyString("media-title") }.getOrNull()
-      fileName = if (!mpvTitle.isNullOrBlank()) mpvTitle else (intent.data?.lastPathSegment ?: "Unknown Video")
+      fileName = if (!mpvTitle.isNullOrBlank()) mpvTitle else (intent.data?.lastPathSegment ?: "未知视频")
     }
     mediaIdentifier = getMediaIdentifier(intent, fileName)
     viewModel.setMediaTitle(fileName)
@@ -793,9 +801,6 @@ class PlayerActivity :
       isReady = true
       enableVideoAfterBackground()
     }
-
-    // Set orientation early if we have metadata in intent or cache (avoids jumpy transition for Video/Smart modes)
-    applyInitialOrientationFromIntent(intent)
 
     // Apply persisted shuffle state after playlist is loaded
     viewModel.applyPersistedShuffleState()
@@ -854,7 +859,7 @@ class PlayerActivity :
         configurationContext
       }
 
-    super.attachBaseContext(contextToUse)
+    super.attachBaseContext(xyz.mpv.rex.utils.locale.LocaleHelper.wrapContext(contextToUse))
   }
 
   private fun setupBackPressHandler() {
@@ -892,6 +897,8 @@ class PlayerActivity :
   private fun getInitialIntentPosition(): Pair<Long?, Int?> {
     if (!pendingIntentExtras) return null to null
 
+    val requestedPosition = intent.getLongExtra(MediaUtils.EXTRA_INITIAL_POSITION_MS, -1)
+    if (requestedPosition >= 0) return requestedPosition to null
     val externalPositionMs = jellyfinExternalInfo?.positionMs
     if (externalPositionMs != null) {
       val positionMs = externalPositionMs.coerceAtLeast(0)
@@ -931,6 +938,9 @@ class PlayerActivity :
       add("pause=yes")
       preparedState.startPositionSeconds?.let { add("start=$it") }
       addAll(additionalOptions)
+      if (NetworkStreamingProxy.isRegisteredStream(playableUri, xyz.mpv.rex.domain.network.NetworkProtocol.SMB)) {
+        addAll(smbBufferOptions)
+      }
     }.joinToString(",")
 
     withContext(Dispatchers.Default) {
@@ -1177,21 +1187,6 @@ class PlayerActivity :
       return
     }
 
-    // Transition to background mode and MiniPlayer when going back to file browser only if video is actively playing
-    val isPaused = viewModel.paused ?: (runCatching { MPVLib.getPropertyBoolean("pause") }.getOrNull() == true)
-    if (isReady && fileName.isNotBlank() && !isPaused && audioPreferences.automaticBackgroundPlayback.get()) {
-      isManualBackgroundPlayback = true
-      startBackgroundPlayback()
-      disableVideoForBackground()
-      restoreSystemUI()
-      val mainIntent = Intent(this, MainActivity::class.java).apply {
-        flags = Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP
-      }
-      startActivity(mainIntent)
-
-      return
-    }
-
     isUserFinishing = true
     player.isExiting = true
     viewModel.playbackManager.cancelPendingJobs()
@@ -1199,21 +1194,45 @@ class PlayerActivity :
     finish()
   }
 
+  private val flightRecording: FlightRecording by inject()
+
+  private fun monitorFlightPlayback() {
+    val power = getSystemService(PowerManager::class.java)
+    val owner = Any()
+    lifecycleScope.launch {
+      flightRecording.clock.collectLatest { state ->
+        if (state == null || state.pausedMs != null) return@collectLatest
+        try {
+          while (isActive) {
+            val visible = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+              (isInPictureInPictureMode && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+            val media = if (visible && power.isInteractive &&
+              isReady && mpvInitialized && !player.isExiting && !viewModel.isLoadingFile.value &&
+              !viewModel.isGestureSeeking.value && MPVLifecycleLock.isNativeInitialized && mpvIsShowingMovingVideo()
+            ) {
+              flightPlaybackReference(
+                MPVLib.getPropertyString("path"),
+                viewModel.playlistManager.getCurrentUri() ?: extractUriFromIntent(intent),
+              )
+            } else null
+            val positionMs = if (media != null) {
+              MPVLib.getPropertyDouble("time-pos")?.takeIf { it.isFinite() && it >= 0 }?.let { (it * 1000).toLong() }
+            } else null
+            flightRecording.reportPlayback(owner, media, positionMs)
+            delay(200)
+          }
+        } finally {
+          flightRecording.reportPlayback(owner, null)
+        }
+      }
+    }
+  }
+
   @RequiresApi(Build.VERSION_CODES.P)
   private fun setupPlayerControls() {
-    viewModel.ambientController.startCapture(
-      surfaceViewProvider = { binding.player },
-      isPlayingProvider = { isReady && !isFinishing && viewModel.paused != true },
-      isEligibleProvider = {
-        (viewModel.videoAspect.value == VideoAspect.Fit || viewModel.currentAspectRatio.value > 0.0) &&
-          viewModel.getVideoOutAspect() != null
-      }
-    )
-
     binding.controls.setContent {
       MpvexPlayerTheme {
         Box(modifier = Modifier.fillMaxSize()) {
-          AmbientGlowOverlay(viewModel = viewModel)
           PlayerControls(
             viewModel = viewModel,
             onBackPress = {
@@ -1221,6 +1240,8 @@ class PlayerActivity :
             },
             modifier = Modifier,
           )
+          val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+          FlightClockOverlay(visible = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && !isInPictureInPictureMode)
         }
       }
     }
@@ -1261,8 +1282,7 @@ class PlayerActivity :
       }
     } else if (isReady && !isFinishing) {
       val isEnding = isUserFinishing || isFinishing
-      val shouldAllowBackgroundPlayback = isManualBackgroundPlayback || 
-                                          (audioPreferences.automaticBackgroundPlayback.get() && !isEnding)
+      val shouldAllowBackgroundPlayback = isManualBackgroundPlayback
       if (shouldAllowBackgroundPlayback) {
         startBackgroundPlayback()
       }
@@ -1389,8 +1409,7 @@ class PlayerActivity :
       val isEnding = isUserFinishing || isFinishing
       val isAutoPipEnabled = playerPreferences.autoPiPOnNavigation.get()
       val isPipTargeted = isInPip || (isAutoPipEnabled && !isEnding)
-      val shouldPause = (!audioPreferences.automaticBackgroundPlayback.get() && !isManualBackgroundPlayback) || 
-                        (isEnding && !isManualBackgroundPlayback)
+      val shouldPause = !isManualBackgroundPlayback
 
       if (isPipTargeted) {
         miniPlayerStateManager.clearState()
@@ -1482,8 +1501,7 @@ class PlayerActivity :
       val isEnding = isUserFinishing || isFinishing
       val isPipDismissed = wasInPipMode && !isChangingConfigurations
       
-      val shouldAllowBackgroundPlayback = isManualBackgroundPlayback || 
-                                          (audioPreferences.automaticBackgroundPlayback.get() && !isEnding && !isPipDismissed)
+      val shouldAllowBackgroundPlayback = isManualBackgroundPlayback
       
       if (!shouldAllowBackgroundPlayback) {
         viewModel.pause()
@@ -1795,9 +1813,6 @@ class PlayerActivity :
     }
   }
 
-  private fun applyInitialOrientationFromIntent(targetIntent: Intent) =
-    intentHandler.applyInitialOrientationFromIntent(targetIntent)
-
   /**
    * Handles configuration changes by updating video aspect ratio.
    */
@@ -2024,7 +2039,7 @@ class PlayerActivity :
       fileName = getFileName(intent)
       // Ensure fileName is not blank - use a fallback if necessary
       if (fileName.isBlank()) {
-        fileName = intent.data?.lastPathSegment ?: "Unknown Video"
+        fileName = intent.data?.lastPathSegment ?: "未知视频"
       }
       mediaIdentifier = getMediaIdentifier(intent, fileName)
     } else if (mediaIdentifier.isBlank()) {
@@ -2041,13 +2056,9 @@ class PlayerActivity :
     }
 
     // Reset AB loop values when video changes
-    viewModel.clearABLoop()
 
     // Reset external audio tracks when a new video starts
     viewModel.resetExternalAudioTracks()
-
-    // Reset manual orientation override for the new video
-    orientationController.isUserOverridden = false
 
     // Update VM and services with exact loaded duration
     val loadedDurationSec = MPVLib.getPropertyDouble("duration") ?: 0.0
@@ -2058,15 +2069,6 @@ class PlayerActivity :
       updateMediaSessionMetadata(title = fileName, durationMs = loadedDurationMs)
     }
 
-    // Set the background playback toggle button default based on BackgroundPlaybackMode preference
-    val isAudio = isCurrentMediaAudio()
-    val defaultBgPlayback = when (playerPreferences.backgroundPlayback.get()) {
-      BackgroundPlaybackMode.Always -> true
-      BackgroundPlaybackMode.AudioOnly -> isAudio
-      BackgroundPlaybackMode.VideoOnly -> !isAudio
-      BackgroundPlaybackMode.Never -> false
-    }
-    audioPreferences.automaticBackgroundPlayback.set(defaultBgPlayback)
 
     if (pendingIntentExtras) {
       setIntentExtras(intent.extras)
@@ -2158,7 +2160,8 @@ class PlayerActivity :
     lifecycleScope.launch(Dispatchers.IO) {
       val playlist = viewModel.playlistManager.playlist.value
       val playlistIndex = viewModel.playlistManager.currentIndex.value
-      val currentUri = if (playlist.isNotEmpty() && playlistIndex >= 0 && playlistIndex < playlist.size) {
+      val smbReference = NetworkStreamingProxy.smbMediaReference(MPVLib.getPropertyString("path"))
+      val currentUri = smbReference?.toUri() ?: if (playlist.isNotEmpty() && playlistIndex >= 0 && playlistIndex < playlist.size) {
         playlist[playlistIndex]
       } else {
         extractUriFromIntent(intent)
@@ -2194,19 +2197,6 @@ class PlayerActivity :
       }
     }
 
-    // Apply orientation when file is loaded
-    val orientation = playerPreferences.orientation.get()
-    if (orientation != PlayerOrientation.Video && orientation != PlayerOrientation.Smart) {
-      setOrientation()
-    } else {
-      val aspect = player.getVideoOutAspect()
-      if (aspect != null && aspect > 0.0) {
-        setOrientation()
-      } else if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
-        applyInitialOrientationFromIntent(intent)
-      }
-    }
-
     applySubtitlePreferences()
 
     // Don't force media-title for standalone m3u/m3u8 streams - let MPV provide it
@@ -2218,33 +2208,6 @@ class PlayerActivity :
       viewModel.setMediaTitle(fileName)
     } else {
       viewModel.setMediaTitle(fileName)
-    }
-
-    val isWebStream = ytDlClient.requiresYtdl(parsePathFromIntent(intent) ?: "")
-    if (subtitlesPreferences.autoloadMatchingSubtitles.get() && !isWebStream) {
-      lifecycleScope.launch {
-        // For network files played via proxy (SMB/WebDAV/FTP), use the original network file path
-        val networkFilePath = intent.getStringExtra("network_file_path")
-        val networkConnectionId = intent.getLongExtra("network_connection_id", -1L)
-
-        if (networkFilePath != null && networkConnectionId != -1L) {
-          // Pass network file path and connection ID for subtitle discovery
-          SubtitleOps.autoloadSubtitles(
-            videoFilePath = networkFilePath,
-            videoFileName = fileName,
-            networkConnectionId = networkConnectionId,
-          )
-        } else {
-          // Regular file or direct network stream
-          val filePath = parsePathFromIntent(intent)
-          if (filePath != null) {
-            SubtitleOps.autoloadSubtitles(
-              videoFilePath = filePath,
-              videoFileName = fileName,
-            )
-          }
-        }
-      }
     }
 
     updateMediaSessionMetadata(
@@ -2358,7 +2321,7 @@ class PlayerActivity :
         if (betterFilename != null && betterFilename.isNotBlank() &&
           betterFilename != fileName &&
           betterFilename != uri.host &&
-          betterFilename != "Network Stream"
+          betterFilename != "网络视频"
         ) {
 
           Log.d(TAG, "Found better filename from HTTP headers: $betterFilename")
@@ -2641,9 +2604,13 @@ class PlayerActivity :
    * @param height Optional video height from metadata to set orientation before video loads
    * @param rotation Optional video rotation from metadata to correctly determine aspect ratio
    */
-  internal fun setOrientation(width: Int = -1, height: Int = -1, rotation: Int = 0) {
-    orientationController.setOrientation(width, height, rotation)
-  }
+  private fun setOrientation() = orientationController.setOrientation()
+
+  internal val playbackOrientation get() = orientationController.mode
+
+  internal fun beginPortraitPlayback() = orientationController.beginFile()
+
+  internal fun selectPlaybackOrientation(mode: PlayerOrientation) = orientationController.select(mode)
 
   // ==================== Key Event Handling ====================
 

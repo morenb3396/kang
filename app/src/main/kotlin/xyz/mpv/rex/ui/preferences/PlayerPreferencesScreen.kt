@@ -9,6 +9,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -26,8 +27,6 @@ import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.presentation.Screen
 import xyz.mpv.rex.presentation.components.GroupPosition
 import xyz.mpv.rex.presentation.components.GroupedListColumn
-import xyz.mpv.rex.ui.player.BackgroundPlaybackMode
-import xyz.mpv.rex.ui.player.PlayerOrientation
 import xyz.mpv.rex.ui.player.ResumePlaybackMode
 import xyz.mpv.rex.ui.player.VideoAspect
 import xyz.mpv.rex.ui.utils.LocalBackStack
@@ -87,7 +86,6 @@ object PlayerPreferencesScreen : Screen {
           }
 
           item {
-            val orientation by preferences.orientation.collectAsState()
             val defaultVideoAspect by preferences.defaultVideoAspect.collectAsState()
             val rememberVideoAspect by preferences.rememberVideoAspect.collectAsState()
             val resumePlaybackMode by preferences.resumePlaybackMode.collectAsState()
@@ -105,18 +103,9 @@ object PlayerPreferencesScreen : Screen {
                 position = GroupPosition.FIRST,
                 highlightKey = listOf(R.string.pref_player, R.string.pref_player_orientation),
               ) {
-                ListPreference(
-                  value = orientation,
-                  onValueChange = preferences.orientation::set,
-                  values = PlayerOrientation.entries,
-                  valueToText = { AnnotatedString(context.getString(it.titleRes)) },
-                  title = { Text(text = stringResource(id = R.string.pref_player_orientation)) },
-                  summary = { 
-                    Text(
-                      text = stringResource(id = orientation.titleRes),
-                      color = MaterialTheme.colorScheme.outline,
-                    ) 
-                  },
+                ListItem(
+                  headlineContent = { Text(stringResource(R.string.pref_player_orientation)) },
+                  supportingContent = { Text("打开视频时默认竖屏，播放中可手动旋转。") },
                 )
               }
 
@@ -338,31 +327,11 @@ object PlayerPreferencesScreen : Screen {
           }
 
           item {
-            val backgroundPlayback by preferences.backgroundPlayback.collectAsState()
             val playInMiniPlayerDirectly by preferences.playInMiniPlayerDirectly.collectAsState()
 
             GroupedListColumn {
               GroupedPreferenceCard(
-                position = GroupPosition.FIRST,
-                highlightKey = listOf(R.string.pref_player_background_playback, R.string.background_playback_title),
-              ) {
-                ListPreference(
-                  value = backgroundPlayback,
-                  onValueChange = preferences.backgroundPlayback::set,
-                  values = BackgroundPlaybackMode.entries,
-                  valueToText = { AnnotatedString(context.getString(it.titleRes)) },
-                  title = { Text(text = stringResource(id = R.string.pref_player_background_playback)) },
-                  summary = {
-                    Text(
-                      text = stringResource(id = backgroundPlayback.titleRes),
-                      color = MaterialTheme.colorScheme.outline,
-                    )
-                  },
-                )
-              }
-
-              GroupedPreferenceCard(
-                position = GroupPosition.LAST,
+                position = GroupPosition.ONLY,
                 highlightKey = R.string.pref_player_play_in_mini_player,
               ) {
                 SwitchPreference(

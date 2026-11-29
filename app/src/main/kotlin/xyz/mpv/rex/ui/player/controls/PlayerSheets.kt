@@ -1,73 +1,27 @@
 package xyz.mpv.rex.ui.player.controls
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.ui.player.Decoder
-import xyz.mpv.rex.ui.player.Panels
 import xyz.mpv.rex.ui.player.Sheets
-import xyz.mpv.rex.ui.player.TrackNode
-import androidx.navigation3.runtime.NavBackStack
-import xyz.mpv.rex.presentation.Screen
-import xyz.mpv.rex.database.entities.BookmarkEntity
 import xyz.mpv.rex.ui.player.controls.components.sheets.AspectRatioSheet
-import xyz.mpv.rex.ui.player.controls.components.sheets.AudioTracksSheet
-import xyz.mpv.rex.ui.player.controls.components.sheets.ChaptersSheet
-import xyz.mpv.rex.ui.player.controls.components.sheets.ChapterSheetItem
-import xyz.mpv.rex.ui.player.controls.components.sheets.CustomSkipDurationSheet
-import xyz.mpv.rex.ui.player.controls.components.sheets.SleepTimerSheet
-import xyz.mpv.rex.ui.player.controls.components.sheets.VideoZoomSheet
 import xyz.mpv.rex.ui.player.controls.components.sheets.DecodersSheet
-import xyz.mpv.rex.ui.player.controls.components.sheets.FrameNavigationSheet
 import xyz.mpv.rex.ui.player.controls.components.sheets.MoreSheet
 import xyz.mpv.rex.ui.player.controls.components.sheets.PlaybackSpeedSheet
 import xyz.mpv.rex.ui.player.controls.components.sheets.PlaylistSheet
-import xyz.mpv.rex.ui.player.controls.components.sheets.SubtitlesSheet
-import xyz.mpv.rex.ui.player.controls.components.sheets.OnlineSubtitleSearchSheet
-import xyz.mpv.rex.ui.player.controls.components.sheets.ClipExportSheet
 import xyz.mpv.rex.ui.player.controls.components.sheets.VideoQualitySheet
-import xyz.mpv.rex.utils.media.MediaInfoParser
-import dev.vivvvek.seeker.Segment
-import kotlinx.collections.immutable.ImmutableList
-import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import org.koin.compose.koinInject
 import androidx.compose.runtime.collectAsState as composeCollectAsState
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 
 @Composable
 fun PlayerSheets(
   sheetShown: Sheets,
   viewModel: xyz.mpv.rex.ui.player.PlayerViewModel,
-  // subtitles sheet
-  subtitles: ImmutableList<TrackNode>,
-  onAddSubtitle: (Uri) -> Unit,
-  onToggleSubtitle: (Int) -> Unit,
-  isSubtitleSelected: (Int) -> Boolean,
-  onRemoveSubtitle: (Int) -> Unit,
-  // audio sheet
-  audioTracks: ImmutableList<TrackNode>,
-  onAddAudio: (Uri) -> Unit,
-  onSelectAudio: (TrackNode) -> Unit,
-  alternateAudio: ImmutableList<xyz.mpv.rex.domain.ytdl.model.AudioTrack> = persistentListOf(),
-  onSelectAlternateAudio: (xyz.mpv.rex.domain.ytdl.model.AudioTrack) -> Unit = {},
-  // chapters sheet
-  chapter: Segment?,
-  chapters: ImmutableList<Segment>,
-  onSeekToChapter: (Int) -> Unit,
-  currentChapterIndex: Int? = null,
-  activeStop: ChapterSheetItem? = null,
-  onAddBookmarkHere: () -> Unit = {},
-  onSeekToBookmark: (BookmarkEntity) -> Unit = {},
-  onRenameBookmark: (Long, String) -> Unit = { _, _ -> },
-  onDeleteBookmark: (Long) -> Unit = {},
   // Decoders sheet
   decoder: Decoder,
   onUpdateDecoder: (Decoder) -> Unit,
@@ -83,251 +37,11 @@ fun PlayerSheets(
   onMakeDefaultSpeed: (Float) -> Unit,
   onResetDefaultSpeed: () -> Unit,
   // More sheet
-  sleepTimerTimeRemaining: Int,
-  onStartSleepTimer: (Int) -> Unit,
-  onOpenPanel: (Panels) -> Unit,
   onShowSheet: (Sheets) -> Unit,
   onDismissRequest: () -> Unit,
 ) {
   when (sheetShown) {
     Sheets.None -> {}
-    Sheets.SubtitleTracks -> {
-      val subtitlesPicker =
-        rememberLauncherForActivityResult(
-          ActivityResultContracts.OpenDocument(),
-        ) {
-          if (it == null) return@rememberLauncherForActivityResult
-          onAddSubtitle(it)
-        }
-
-      val subtitlesPreferences = koinInject<xyz.mpv.rex.preferences.SubtitlesPreferences>()
-      val savedPickerPath = subtitlesPreferences.pickerPath.get()
-      val customFolder = subtitlesPreferences.customSubtitleFolder.get()
-      val openAtVideoLocation = subtitlesPreferences.openPickerAtVideoLocation.get()
-
-      val currentMediaTitle = viewModel.currentMediaTitle
-      val matchToName = if (currentMediaTitle.isNotBlank()) {
-          // Remove extension if present to improve matching
-          currentMediaTitle.substringBeforeLast(".")
-      } else null
-
-      var showFilePicker by remember { mutableStateOf(false) }
-
-      if (showFilePicker) {
-          val initialPath = remember {
-              val videoPath = `is`.xyz.mpv.MPVLib.getPropertyString("path")
-              val videoDir = if (openAtVideoLocation && videoPath != null && videoPath.startsWith("/")) {
-                  java.io.File(videoPath).parent
-              } else null
-
-              videoDir ?: customFolder.takeIf { it.isNotBlank() } ?: savedPickerPath.takeIf { it.isNotBlank() } ?: android.os.Environment.getExternalStorageDirectory().absolutePath
-          }
-
-          xyz.mpv.rex.ui.browser.dialogs.FilePickerDialog(
-              isOpen = true,
-              currentPath = initialPath,
-              onDismiss = { showFilePicker = false },
-              onPathChanged = { path ->
-                  if (path != null) {
-                      subtitlesPreferences.pickerPath.set(path)
-                  }
-              },
-              onFileSelected = { path ->
-                  showFilePicker = false
-                   onAddSubtitle(Uri.parse("file://$path"))
-              },
-              onSystemPickerRequest = {
-                  showFilePicker = false
-                  subtitlesPicker.launch(
-                    arrayOf(
-                      "text/plain",
-                      "text/srt",
-                      "text/vtt",
-                      "application/x-subrip",
-                      "application/x-subtitle",
-                      "text/x-ssa",
-                      "*/*",
-                    ),
-                  )
-              },
-              matchToName = matchToName
-          )
-      }
-
-      SubtitlesSheet(
-        tracks = subtitles.toImmutableList(),
-        onToggleSubtitle = onToggleSubtitle,
-        isSubtitleSelected = isSubtitleSelected,
-        onAddSubtitle = { showFilePicker = true },
-        onRemoveSubtitle = onRemoveSubtitle,
-        onOpenSubtitleSettings = { onOpenPanel(Panels.SubtitleSettings) },
-        onOpenSubtitleDelay = { onOpenPanel(Panels.SubtitleDelay) },
-        onOpenOnlineSearch = { onShowSheet(Sheets.OnlineSubtitleSearch) },
-        onDismissRequest = onDismissRequest
-      )
-    }
-
-    Sheets.OnlineSubtitleSearch -> {
-      val isSearching by viewModel.isSearchingSub.composeCollectAsState()
-      val isDownloading by viewModel.isDownloadingSub.composeCollectAsState()
-      val results by viewModel.wyzieSearchResults.composeCollectAsState()
-      val isOnlineSectionExpanded by viewModel.isOnlineSectionExpanded.composeCollectAsState()
-
-      // Media Search / Autocomplete
-      val mediaResults by viewModel.mediaSearchResults.composeCollectAsState()
-      val isSearchingMedia by viewModel.isSearchingMedia.composeCollectAsState()
-
-      // Failure / empty states
-      val searchError by viewModel.subtitleManager.searchError.composeCollectAsState()
-      val hasSearched by viewModel.subtitleManager.hasSearched.composeCollectAsState()
-      
-      // TV Show / Seasons / Episodes
-      val selectedTvShow by viewModel.selectedTvShow.composeCollectAsState()
-      val isFetchingTvDetails by viewModel.isFetchingTvDetails.composeCollectAsState()
-      val selectedSeason by viewModel.selectedSeason.composeCollectAsState()
-      val seasonEpisodes by viewModel.seasonEpisodes.composeCollectAsState()
-      val isFetchingEpisodes by viewModel.isFetchingEpisodes.composeCollectAsState()
-      val selectedEpisode by viewModel.selectedEpisode.composeCollectAsState()
-
-      OnlineSubtitleSearchSheet(
-        onDismissRequest = onDismissRequest,
-        onDownloadOnline = { viewModel.downloadSubtitle(it) },
-        isSearching = isSearching,
-        isDownloading = isDownloading,
-        searchResults = results.toImmutableList(),
-        isOnlineSectionExpanded = isOnlineSectionExpanded,
-        onToggleOnlineSection = { viewModel.toggleOnlineSection() },
-        mediaTitle = viewModel.currentMediaTitle,
-        searchError = searchError,
-        hasSearched = hasSearched,
-        hasApiKey = viewModel.hasSubtitleApiKey(),
-        onRetry = {
-          val fileInfo = MediaInfoParser.parse(viewModel.currentMediaTitle)
-          viewModel.subtitleManager.searchSubtitles(
-            query = fileInfo.title.ifBlank { viewModel.currentMediaTitle },
-            season = selectedSeason?.season_number ?: fileInfo.season,
-            episode = selectedEpisode?.episode_number ?: fileInfo.episode,
-            year = fileInfo.year,
-          )
-        },
-        // Autocomplete & Series Selection
-        mediaSearchResults = mediaResults.toImmutableList(),
-        isSearchingMedia = isSearchingMedia,
-        // "Search" only looks the title up. Searching for subtitles needs a concrete movie or
-        // show; firing both at once searched series titles as movies and returned nothing.
-        onSearchMedia = { query ->
-          val queryInfo = MediaInfoParser.parse(query)
-          viewModel.findMedia(queryInfo.title.ifBlank { query })
-        },
-        onSearchSubtitles = { query ->
-          val queryInfo = MediaInfoParser.parse(query)
-          val fileInfo = MediaInfoParser.parse(viewModel.currentMediaTitle)
-          viewModel.subtitleManager.searchSubtitles(
-            query = queryInfo.title.ifBlank { query },
-            season = selectedSeason?.season_number ?: queryInfo.season ?: fileInfo.season,
-            episode = selectedEpisode?.episode_number ?: queryInfo.episode ?: fileInfo.episode,
-            year = queryInfo.year ?: fileInfo.year,
-          )
-        },
-        onSelectMedia = { viewModel.subtitleManager.selectMedia(it) },
-        selectedTvShow = selectedTvShow,
-        isFetchingTvDetails = isFetchingTvDetails,
-        selectedSeason = selectedSeason,
-        onSelectSeason = { viewModel.subtitleManager.selectSeason(it) },
-        seasonEpisodes = seasonEpisodes.toImmutableList(),
-        isFetchingEpisodes = isFetchingEpisodes,
-        selectedEpisode = selectedEpisode,
-        onSelectEpisode = { viewModel.subtitleManager.selectEpisode(it, viewModel.currentMediaTitle) },
-        onClearMediaSelection = { viewModel.subtitleManager.clearMediaSelection() }
-      )
-    }
-
-    Sheets.AudioTracks -> {
-      val audioPicker =
-        rememberLauncherForActivityResult(
-          ActivityResultContracts.OpenDocument(),
-        ) {
-          if (it == null) return@rememberLauncherForActivityResult
-          onAddAudio(it)
-        }
-
-      val audioPreferences = koinInject<xyz.mpv.rex.preferences.AudioPreferences>()
-      val savedPickerPath = audioPreferences.pickerPath.get()
-      val openAtVideoLocation = audioPreferences.openPickerAtVideoLocation.get()
-
-      val currentMediaTitle = viewModel.currentMediaTitle
-      val matchToName = if (currentMediaTitle.isNotBlank()) {
-          // Remove extension if present to improve matching
-          currentMediaTitle.substringBeforeLast(".")
-      } else null
-
-      var showFilePicker by remember { mutableStateOf(false) }
-
-      if (showFilePicker) {
-          val initialPath = remember {
-              val videoPath = `is`.xyz.mpv.MPVLib.getPropertyString("path")
-              val videoDir = if (openAtVideoLocation && videoPath != null && videoPath.startsWith("/")) {
-                  java.io.File(videoPath).parent
-              } else null
-
-              videoDir ?: savedPickerPath.takeIf { it.isNotBlank() } ?: android.os.Environment.getExternalStorageDirectory().absolutePath
-          }
-
-          xyz.mpv.rex.ui.browser.dialogs.FilePickerDialog(
-              isOpen = true,
-              title = "Select Audio Track",
-              currentPath = initialPath,
-              onDismiss = { showFilePicker = false },
-              onPathChanged = { path ->
-                  if (path != null) {
-                      audioPreferences.pickerPath.set(path)
-                  }
-              },
-              onFileSelected = { path ->
-                  showFilePicker = false
-                  onAddAudio(Uri.parse("file://$path"))
-              },
-              onSystemPickerRequest = {
-                  showFilePicker = false
-                  audioPicker.launch(arrayOf("*/*"))
-              },
-              matchToName = matchToName,
-              allowedExtensions = listOf(
-                "mp3", "m4a", "ogg", "flac", "wav", "opus", "aac", "wma", "ac3", "eac3", "dts", "mka", "m4b", "ape"
-              )
-          )
-      }
-
-      AudioTracksSheet(
-        tracks = audioTracks,
-        onSelect = onSelectAudio,
-        onAddAudioTrack = { showFilePicker = true },
-        onOpenDelayPanel = { onOpenPanel(Panels.AudioDelay) },
-        onDismissRequest,
-        alternateTracks = alternateAudio,
-        onSelectAlternate = onSelectAlternateAudio,
-      )
-    }
-
-    Sheets.Chapters -> {
-      val bookmarks by viewModel.bookmarks.collectAsState(initial = emptyList())
-      val currentPosition by viewModel.currentPosition.collectAsState()
-      ChaptersSheet(
-        chapters = chapters,
-        currentChapter = chapter,
-        currentChapterIndex = currentChapterIndex,
-        onChapterClick = onSeekToChapter,
-        onDismissRequest = onDismissRequest,
-        bookmarks = bookmarks.toImmutableList(),
-        currentPositionSeconds = currentPosition,
-        activeStop = activeStop,
-        onAddBookmark = onAddBookmarkHere,
-        onSeekToBookmark = onSeekToBookmark,
-        onRenameBookmark = onRenameBookmark,
-        onDeleteBookmark = onDeleteBookmark,
-      )
-    }
-
     Sheets.Decoders -> {
       DecodersSheet(
         selectedDecoder = decoder,
@@ -338,11 +52,7 @@ fun PlayerSheets(
 
     Sheets.More -> {
       MoreSheet(
-        remainingTime = sleepTimerTimeRemaining,
-        onStartTimer = onStartSleepTimer,
         onDismissRequest = onDismissRequest,
-        onEnterFiltersPanel = { onOpenPanel(Panels.VideoFilters) },
-        onAnime4KChanged = { viewModel.restartAmbientIfActive() },
         viewModel = viewModel,
         onShowSheet = onShowSheet,
       )
@@ -360,16 +70,6 @@ fun PlayerSheets(
         onResetPresets = onResetSpeedPresets,
         onMakeDefault = onMakeDefaultSpeed,
         onResetDefault = onResetDefaultSpeed,
-        onDismissRequest = onDismissRequest,
-      )
-    }
-
-    Sheets.VideoZoom -> {
-      val videoZoom by viewModel.videoZoom.composeCollectAsState()
-      VideoZoomSheet(
-        videoZoom = videoZoom,
-        onSetVideoZoom = viewModel::setVideoZoom,
-        onResetVideoPan = viewModel::resetVideoPan,
         onDismissRequest = onDismissRequest,
       )
     }
@@ -465,22 +165,6 @@ fun PlayerSheets(
       )
     }
 
-    Sheets.FrameNavigation -> {
-      val currentFrame by viewModel.currentFrame.composeCollectAsState()
-      val totalFrames by viewModel.totalFrames.composeCollectAsState()
-      FrameNavigationSheet(
-        currentFrame = currentFrame,
-        totalFrames = totalFrames,
-        onUpdateFrameInfo = viewModel::updateFrameInfo,
-        onPause = viewModel::pause,
-        onUnpause = viewModel::unpause,
-        onPauseUnpause = viewModel::pauseUnpause,
-        onSeekTo = { position, _ -> viewModel.seekTo(position) },
-        onDismissRequest = onDismissRequest,
-      )
-    }
-
-
     Sheets.Playlist -> {
       // Refresh playlist items when sheet is shown
       LaunchedEffect(Unit) {
@@ -514,43 +198,6 @@ fun PlayerSheets(
       }
     }
 
-
-    Sheets.CustomSkipDuration -> {
-      val playerPreferences = koinInject<xyz.mpv.rex.preferences.PlayerPreferences>()
-      val customSkipDuration by playerPreferences.customSkipDuration.collectAsState()
-      CustomSkipDurationSheet(
-        duration = customSkipDuration,
-        onDurationChange = { playerPreferences.customSkipDuration.set(it) },
-        onDismissRequest = onDismissRequest,
-      )
-    }
-
-    Sheets.SleepTimer -> {
-      SleepTimerSheet(
-        remainingTime = sleepTimerTimeRemaining,
-        onStartTimer = onStartSleepTimer,
-        onDismissRequest = onDismissRequest,
-      )
-    }
-
-    Sheets.ClipExport -> {
-      val a by viewModel.abLoopA.composeCollectAsState()
-      val b by viewModel.abLoopB.composeCollectAsState()
-      val valA = a ?: 0.0
-      val valB = b ?: 0.0
-      val startSec = minOf(valA, valB)
-      val endSec = maxOf(valA, valB)
-      val context = androidx.compose.ui.platform.LocalContext.current
-
-      ClipExportSheet(
-        startSec = startSec,
-        endSec = endSec,
-        onExport = { mode ->
-          viewModel.cutABLoopClip(context, mode)
-        },
-        onDismissRequest = onDismissRequest,
-      )
-    }
 
     Sheets.VideoQuality -> {
       val availableQualities by viewModel.availableVideoQualities.composeCollectAsState()

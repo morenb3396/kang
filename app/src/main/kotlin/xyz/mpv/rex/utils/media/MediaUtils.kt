@@ -43,6 +43,8 @@ import org.koin.core.component.inject
  * bypassing MediaUtils.
  */
 object MediaUtils : KoinComponent {
+  const val EXTRA_INITIAL_POSITION_MS = "xyz.mpv.rex.extra.INITIAL_POSITION_MS"
+
   private val metadataCache: VideoMetadataCacheRepository by inject()
   private val playbackStateRepository: PlaybackStateRepository by inject()
   private val playerPreferences: PlayerPreferences by inject()
@@ -63,6 +65,7 @@ object MediaUtils : KoinComponent {
     source: Any,
     context: Context,
     launchSource: String? = null,
+    initialPositionMs: Long? = null,
   ) {
     val intent = when (source) {
       is Video -> {
@@ -153,10 +156,16 @@ object MediaUtils : KoinComponent {
     }
 
     intent.setClass(context, PlayerActivity::class.java)
+    xyz.mpv.rex.domain.network.SmbMediaReference.fromUri(intent.data)?.let {
+      intent.putExtra("network_connection_id", it.connectionId)
+      intent.putExtra("network_file_path", it.path)
+      intent.putExtra("filename", it.path.substringAfterLast('/'))
+    }
     intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     intent.putExtra("internal_launch", true) // Enables subtitle autoload
     launchSource?.let { intent.putExtra("launch_source", it) }
+    initialPositionMs?.let { intent.putExtra(EXTRA_INITIAL_POSITION_MS, it.coerceAtLeast(0)) }
     
     // For playlist items, pass the title so it shows correctly in the player
     if (source is Video && launchSource != null && (launchSource.contains("playlist") || launchSource == "m3u_playlist" || launchSource == "media_library_list")) {

@@ -674,6 +674,69 @@ val MIGRATION_20_21 = object : Migration(20, 21) {
   }
 }
 
+private val MIGRATION_21_22 = object : Migration(21, 22) {
+  override fun migrate(db: SupportSQLiteDatabase) {
+    db.execSQL("""
+      CREATE TABLE IF NOT EXISTS flight_records (
+        id TEXT NOT NULL PRIMARY KEY,
+        startedAt INTEGER NOT NULL,
+        finishedAt INTEGER NOT NULL,
+        elapsedMs INTEGER NOT NULL
+      )
+    """.trimIndent())
+    db.execSQL("""
+      CREATE TABLE IF NOT EXISTS flight_record_videos (
+        recordId TEXT NOT NULL,
+        mediaUri TEXT NOT NULL,
+        name TEXT NOT NULL,
+        watchedMs INTEGER NOT NULL,
+        visitOrder INTEGER NOT NULL,
+        PRIMARY KEY (recordId, mediaUri),
+        FOREIGN KEY (recordId) REFERENCES flight_records(id) ON DELETE CASCADE
+      )
+    """.trimIndent())
+  }
+}
+
+private val MIGRATION_22_23 = object : Migration(22, 23) {
+  override fun migrate(db: SupportSQLiteDatabase) {
+    db.execSQL("ALTER TABLE flight_record_videos ADD COLUMN lastPositionMs INTEGER")
+  }
+}
+
+private val MIGRATION_23_24 = object : Migration(23, 24) {
+  override fun migrate(db: SupportSQLiteDatabase) {
+    db.execSQL("""
+      CREATE TABLE IF NOT EXISTS kang_shorts_index_roots (
+        serverId INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        share TEXT NOT NULL,
+        PRIMARY KEY (serverId, path),
+        FOREIGN KEY (serverId) REFERENCES network_connections(id) ON UPDATE NO ACTION ON DELETE CASCADE
+      )
+    """.trimIndent())
+    db.execSQL("""
+      CREATE TABLE IF NOT EXISTS kang_shorts_index_videos (
+        serverId INTEGER NOT NULL,
+        rootPath TEXT NOT NULL,
+        path TEXT NOT NULL,
+        name TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        lastModified INTEGER NOT NULL,
+        mimeType TEXT,
+        PRIMARY KEY (serverId, rootPath, path),
+        FOREIGN KEY (serverId, rootPath) REFERENCES kang_shorts_index_roots(serverId, path) ON UPDATE NO ACTION ON DELETE CASCADE
+      )
+    """.trimIndent())
+  }
+}
+
+private val MIGRATION_24_25 = object : Migration(24, 25) {
+  override fun migrate(db: SupportSQLiteDatabase) {
+    db.execSQL("ALTER TABLE kang_shorts_index_roots ADD COLUMN includesImages INTEGER NOT NULL DEFAULT 0")
+  }
+}
+
 val DatabaseModule =
   module {
     single<Json> {
@@ -688,7 +751,7 @@ val DatabaseModule =
       Room
         .databaseBuilder(context, MpvExDatabase::class.java, "mpvex.db")
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25)
         .fallbackToDestructiveMigration(false) // This is now safe
         .build()
     }
@@ -706,7 +769,7 @@ val DatabaseModule =
       RecentlyPlayedRepositoryImpl(get<MpvExDatabase>().recentlyPlayedDao(), get())
     }
 
-    single { ThumbnailRepository(androidContext()) }
+    single { ThumbnailRepository(androidContext(), networkRepository = get()) }
 
     single {
       xyz.mpv.rex.database.repository.VideoMetadataCacheRepository(
@@ -731,12 +794,14 @@ val DatabaseModule =
       get<MpvExDatabase>().networkConnectionDao()
     }
 
+    single { xyz.mpv.rex.kang.recording.FlightRecording(get(), get(), get()) }
     single { get<MpvExDatabase>().catalogDao() }
     single { get<MpvExDatabase>().scanRootDao() }
     single { xyz.mpv.rex.security.CredentialStore(androidContext()) }
     single { xyz.mpv.rex.kang.catalog.CatalogScanner(get()) }
     single { xyz.mpv.rex.kang.catalog.CatalogScanCoordinator(androidContext(), get(), get(), get()) }
     single { xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader() }
+    single { xyz.mpv.rex.kang.catalog.ShortsIndex(get<MpvExDatabase>().shortsIndexDao(), get(), get()) }
 
     single {
       get<MpvExDatabase>().shortsMediaDao()

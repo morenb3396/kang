@@ -3,6 +3,8 @@ package xyz.mpv.rex.ui.browser.networkstreaming.proxy
 import android.util.Log
 import java.net.URI
 import xyz.mpv.rex.domain.network.NetworkConnection
+import xyz.mpv.rex.domain.network.NetworkProtocol
+import xyz.mpv.rex.domain.network.smbShareName
 import xyz.mpv.rex.utils.storage.FileTypeUtils
 import xyz.mpv.rex.ui.browser.networkstreaming.clients.NetworkClient
 import xyz.mpv.rex.ui.browser.networkstreaming.clients.NetworkClientFactory
@@ -79,6 +81,23 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
       if (!isProxyUrl(url)) return null
       val uri = runCatching { URI(url) }.getOrNull() ?: return null
       return uri.path?.trim('/')?.substringBefore('/')?.takeIf { it.isNotEmpty() }
+    }
+
+    fun isRegisteredStream(url: String, protocol: NetworkProtocol? = null): Boolean {
+      val proxy = instance ?: return false
+      val uri = runCatching { URI(url) }.getOrNull() ?: return false
+      val streamId = uri.rawPath?.removePrefix("/") ?: return false
+      val stream = proxy.activeStreams[streamId] ?: return false
+      return uri.scheme == "http" && uri.rawAuthority == "127.0.0.1:${proxy.listeningPort}" &&
+        uri.rawQuery == null && uri.rawFragment == null &&
+        (protocol == null || stream.connection.protocol == protocol)
+    }
+
+    fun smbMediaReference(url: String?): xyz.mpv.rex.domain.network.SmbMediaReference? {
+      if (url == null || !isRegisteredStream(url, NetworkProtocol.SMB)) return null
+      val stream = instance?.activeStreams?.get(extractStreamIdFromUrl(url) ?: return null) ?: return null
+      val id = stream.connection.id.takeIf { it > 0 } ?: return null
+      return xyz.mpv.rex.domain.network.SmbMediaReference(id, stream.filePath)
     }
 
     fun stopInstance() {
@@ -332,7 +351,7 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
       Log.d(TAG, "  File path: ${streamInfo.filePath}")
 
       // Extract the base share name, explicitly rejecting nested paths
-      val shareName = streamInfo.connection.path.trim('/')
+      val shareName = streamInfo.connection.smbShareName
 
       if (shareName.isEmpty() || shareName.contains('/')) {
         Log.e(TAG, "SMB: Invalid share name: $shareName")
@@ -358,9 +377,7 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
         else -> streamInfo.filePath.trim('/')
       }
 
-      // Decode URL-encoded characters (e.g., %20 to space) so SMBJ can resolve the literal disk path
-      val decodedRelativePath = java.net.URLDecoder.decode(relativePath, "UTF-8")
-      Log.d(TAG, "  Final: share=$shareName, relativePath=$decodedRelativePath")
+      val smbPath = relativePath.replace('/', '\\')
 
       val smbConfig = SmbConfig.builder()
         .withTimeout(30000, TimeUnit.MILLISECONDS)
@@ -384,7 +401,7 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
       diskShare = session.connectShare(shareName) as DiskShare
       
       file = diskShare.openFile(
-        decodedRelativePath,
+        smbPath,
         EnumSet.of(AccessMask.GENERIC_READ),
         null,
         EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
@@ -785,9 +802,8 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
         else -> streamInfo.filePath.trim('/')
       }
 
-      // Decode URL-encoded characters so SMBJ can resolve the literal disk path
-      val decodedRelativePath = java.net.URLDecoder.decode(relativePath, "UTF-8")
-      Log.d(TAG, "  Final: relativePath=$decodedRelativePath")
+      // Callers pass a literal share-relative path from the SMB directory listing.
+      val smbPath = relativePath.replace('/', '\\')
 
       // Reuse the shared session (with auto-reconnect) instead of building a
       // whole new SMB connection per range request.
@@ -795,7 +811,7 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
         val diskShare = session.connectShare(shareName) as DiskShare
         try {
           val file = diskShare.openFile(
-            decodedRelativePath,
+            smbPath,
             EnumSet.of(AccessMask.GENERIC_READ),
             null,
             EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),

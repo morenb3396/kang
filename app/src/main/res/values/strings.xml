@@ -1,4 +1,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="ui_buffering_eta" translatable="false">缓冲 %1$d%% · 预计还需 %2$d 秒</string>
+    <string name="ui_buffering_estimating" translatable="false">缓冲 %1$d%% · 正在估算等待时间</string>
+    <string name="ui_buffering_waiting" translatable="false">正在等待视频数据…</string>
     <string name="app_name" translatable="false">kang</string>
     <string name="author_name" translatable="false">kang contributors</string>
 

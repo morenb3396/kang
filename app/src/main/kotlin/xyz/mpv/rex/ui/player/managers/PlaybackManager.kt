@@ -63,10 +63,10 @@ class PlaybackManager(
 
     /**
      * Performs an absolute seek to the specified position.
-     * Clamps the position between 0 and duration, and optionally within AB loop.
+     * Clamps the position between 0 and duration.
      * Handles streams with undetermined duration gracefully and cancels prior in-flight seeks.
      */
-    fun seekTo(scope: CoroutineScope, position: Int, abLoopA: Double?, abLoopB: Double?) {
+    fun seekTo(scope: CoroutineScope, position: Int) {
         seekJob?.cancel()
         onSeekRequested?.invoke()
         if (!canAccessMpv()) return
@@ -82,17 +82,10 @@ class PlaybackManager(
             lastSeekAt = SystemClock.elapsedRealtime()
             val maxDuration = runCatching { MPVLib.getPropertyInt("duration") }.getOrNull() ?: 0
 
-            var clampedPosition = position
-            if (abLoopA != null && abLoopB != null) {
-                val min = minOf(abLoopA.toInt(), abLoopB.toInt())
-                val max = maxOf(abLoopA.toInt(), abLoopB.toInt())
-                clampedPosition = clampedPosition.coerceIn(min, max)
-            }
-
             if (maxDuration > 0) {
-                if (clampedPosition !in 0..maxDuration) return@launch
+                if (position !in 0..maxDuration) return@launch
             } else {
-                if (clampedPosition < 0) return@launch
+                if (position < 0) return@launch
             }
 
             if (!isActive || !canAccessMpv()) return@launch
@@ -102,7 +95,7 @@ class PlaybackManager(
             val seekMode = if (shouldUsePreciseSeeking) "absolute+exact" else "absolute+keyframes"
             ensureUnmuted()
             if (!canAccessMpv()) return@launch
-            runCatching { MPVLib.command("seek", clampedPosition.toString(), seekMode) }
+            runCatching { MPVLib.command("seek", position.toString(), seekMode) }
         }
     }
 
@@ -115,7 +108,7 @@ class PlaybackManager(
      * taps feel immediate, and keeps the fractional timestamp so a chapter starting at 1234.87s is
      * not requested as 1234.0s (which is still inside the previous chapter).
      */
-    fun seekToExact(scope: CoroutineScope, position: Double, abLoopA: Double?, abLoopB: Double?) {
+    fun seekToExact(scope: CoroutineScope, position: Double) {
         if (!canAccessMpv()) return
         seekJob?.cancel()
         seekJob = scope.launch(Dispatchers.IO) {
@@ -123,18 +116,11 @@ class PlaybackManager(
             lastSeekAt = SystemClock.elapsedRealtime()
             val maxDuration = runCatching { MPVLib.getPropertyDouble("duration") }.getOrNull() ?: 0.0
 
-            var clampedPosition = position
-            if (abLoopA != null && abLoopB != null) {
-                val min = minOf(abLoopA, abLoopB)
-                val max = maxOf(abLoopA, abLoopB)
-                clampedPosition = clampedPosition.coerceIn(min, max)
-            }
-
             if (maxDuration > 0) {
                 // Allow a hair of tolerance so seeking to the very end of a chapter list is valid.
-                if (clampedPosition !in 0.0..(maxDuration + 0.5)) return@launch
+                if (position !in 0.0..(maxDuration + 0.5)) return@launch
             } else {
-                if (clampedPosition < 0.0) return@launch
+                if (position < 0.0) return@launch
             }
 
             if (!isActive || !canAccessMpv()) return@launch
@@ -145,7 +131,7 @@ class PlaybackManager(
             // speed for dropping the pause-while-seeking behaviour.
             ensureUnmuted()
             if (!canAccessMpv()) return@launch
-            runCatching { MPVLib.command("seek", clampedPosition.toString(), "absolute+exact") }
+            runCatching { MPVLib.command("seek", position.toString(), "absolute+exact") }
         }
     }
 

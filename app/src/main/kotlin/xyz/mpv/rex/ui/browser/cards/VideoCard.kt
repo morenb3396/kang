@@ -172,21 +172,22 @@ fun VideoCard(
           )
         }
       }
-      // Duration overlay
-      Surface(
-        shape = pillShape,
-        color = Color.Black.copy(alpha = 0.72f),
-        contentColor = Color.White,
-        modifier = Modifier
-          .align(Alignment.BottomEnd)
-          .padding(6.dp),
-      ) {
-        Text(
-          text = video.durationFormatted,
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.Medium,
-          modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-        )
+      if (video.duration > 0) {
+        Surface(
+          shape = pillShape,
+          color = Color.Black.copy(alpha = 0.72f),
+          contentColor = Color.White,
+          modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .padding(6.dp),
+        ) {
+          Text(
+            text = video.durationFormatted,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+          )
+        }
       }
       if (isPinned) {
         PinBadge(modifier = Modifier.align(Alignment.BottomStart).padding(6.dp))

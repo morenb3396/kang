@@ -4,11 +4,9 @@ package xyz.mpv.rex.preferences
 import xyz.mpv.rex.preferences.preference.Preference
 import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.preferences.preference.getEnum
-import xyz.mpv.rex.ui.player.BackgroundPlaybackMode
 import xyz.mpv.rex.ui.player.LongPressSpeedMemoryMode
 import java.security.MessageDigest
 import xyz.mpv.rex.ui.player.PlaybackControlsPosition
-import xyz.mpv.rex.ui.player.PlayerOrientation
 import xyz.mpv.rex.ui.player.RepeatMode
 import xyz.mpv.rex.ui.player.ResumePlaybackMode
 import xyz.mpv.rex.ui.player.VideoAspect
@@ -16,8 +14,6 @@ import xyz.mpv.rex.ui.player.VideoAspect
 class PlayerPreferences(
   private val preferenceStore: PreferenceStore,
 ) {
-  val orientation = preferenceStore.getEnum("player_orientation", PlayerOrientation.Video)
-  val backgroundPlayback = preferenceStore.getEnum("background_playback_mode", BackgroundPlaybackMode.AudioOnly)
   val invertDuration = preferenceStore.getBoolean("invert_duration")
   /**
    * When enabled, the "remaining" seekbar clock is divided by the current playback speed, so a
@@ -166,7 +162,6 @@ class PlayerPreferences(
   val customButtons = preferenceStore.getString("custom_buttons_json", "[]")
 
   // Ambience Mode
-  val isAmbientEnabled = preferenceStore.getBoolean("ambient_enabled", false)
 
   // External media controls
   val disableMediaButtons = preferenceStore.getBoolean("disable_media_buttons", false)

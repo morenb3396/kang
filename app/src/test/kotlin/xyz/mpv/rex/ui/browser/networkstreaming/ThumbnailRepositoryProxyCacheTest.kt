@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.LruCache
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -31,8 +32,10 @@ import org.koin.core.context.stopKoin
 import org.koin.dsl.module
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkProtocol
+import xyz.mpv.rex.domain.media.model.Video
 import xyz.mpv.rex.domain.thumbnail.ThumbnailRepository
 import xyz.mpv.rex.preferences.AppearancePreferences
+import xyz.mpv.rex.repository.NetworkRepository
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
@@ -103,6 +106,31 @@ class ThumbnailRepositoryProxyCacheTest {
     stopKoin()
     unmockkStatic(Uri::class)
     tempDir.deleteRecursively()
+  }
+
+  @Test
+  fun `saved SMB history loads and reuses the proxy thumbnail in memory`() = runTest {
+    val networkRepository = mockk<NetworkRepository>()
+    coEvery { networkRepository.getConnectionById(2L) } returns sampleConnection2
+    val repo = ThumbnailRepository(context, testMemoryCache, networkRepository)
+    val downloaded = mockk<Bitmap>()
+    val uri = mockk<Uri>()
+    every { uri.scheme } returns "kang-smb"
+    every { uri.encodedAuthority } returns "2"
+    every { uri.pathSegments } returns listOf("影片", "#演示.mp4")
+    val video = mockk<Video>()
+    every { video.path } returns "kang-smb://2/影片/%23演示.mp4"
+    every { video.uri } returns uri
+    every { video.size } returns 1234L
+    repo.proxyExtractorForTesting = { source, _ ->
+      assertEquals("影片/#演示.mp4", source.path)
+      assertEquals(1234L, source.size)
+      downloaded
+    }
+
+    assertEquals(downloaded, repo.getThumbnail(video, 256, 144))
+    assertEquals(downloaded, repo.getThumbnailFromMemory(video, 256, 144))
+    assertNull(repo.getThumbnailViaProxyFromMemory(1, "影片/#演示.mp4", 256))
   }
 
   @Test

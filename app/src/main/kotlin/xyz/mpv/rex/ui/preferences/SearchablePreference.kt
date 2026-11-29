@@ -35,13 +35,6 @@ object SearchablePreferences {
                 keywords = listOf("theme", "dark", "light", "amoled", "material you", "color", "appearance"),
                 category = "Appearance",
                 screen = AppearancePreferencesScreen,
-                targetIndex = 3,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_appearance_language_title,
-                keywords = listOf("language", "locale", "translation", "english", "app language"),
-                category = "Appearance",
-                screen = AppearancePreferencesScreen,
                 targetIndex = 1,
             ))
             add(SearchablePreference(
@@ -50,7 +43,7 @@ object SearchablePreferences {
                 keywords = listOf("amoled", "black", "dark", "oled", "pure black"),
                 category = "Appearance",
                 screen = AppearancePreferencesScreen,
-                targetIndex = 3,
+                targetIndex = 1,
             ))
             add(SearchablePreference(
                 titleRes = R.string.pref_appearance_use_system_font_title,
@@ -58,7 +51,7 @@ object SearchablePreferences {
                 keywords = listOf("font", "system font", "typography", "text"),
                 category = "Appearance",
                 screen = AppearancePreferencesScreen,
-                targetIndex = 3,
+                targetIndex = 1,
             ))
             add(SearchablePreference(
                 titleRes = R.string.pref_appearance_match_player_controls_to_theme_title,
@@ -75,62 +68,6 @@ object SearchablePreferences {
                 category = "Player Layout",
                 screen = PlayerControlsPreferencesScreen,
                 targetIndex = 11,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_appearance_hide_play_fab_show_in_header_title,
-                summaryRes = R.string.pref_appearance_hide_play_fab_show_in_header_summary,
-                keywords = listOf("play", "fab", "floating", "header", "top bar", "button", "hide"),
-                category = "Appearance",
-                screen = AppearancePreferencesScreen,
-                targetIndex = 3,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_appearance_tab_home_title,
-                summaryRes = R.string.pref_appearance_tab_home_summary,
-                keywords = listOf("home", "tab", "navigation", "bottom bar"),
-                category = "Appearance",
-                screen = AppearancePreferencesScreen,
-                targetIndex = 5,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_appearance_tab_shorts_title,
-                summaryRes = R.string.pref_appearance_tab_shorts_summary,
-                keywords = listOf("shorts", "tab", "navigation", "bottom bar", "rexshorts"),
-                category = "Appearance",
-                screen = AppearancePreferencesScreen,
-                targetIndex = 5,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_appearance_tab_you_title,
-                summaryRes = R.string.pref_appearance_tab_you_summary,
-                keywords = listOf("you", "tab", "navigation", "bottom bar", "profile"),
-                category = "Appearance",
-                screen = AppearancePreferencesScreen,
-                targetIndex = 5,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_appearance_tab_recents_title,
-                summaryRes = R.string.pref_appearance_tab_recents_summary,
-                keywords = listOf("recents", "history", "tab", "navigation", "bottom bar"),
-                category = "Appearance",
-                screen = AppearancePreferencesScreen,
-                targetIndex = 5,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_appearance_tab_playlists_title,
-                summaryRes = R.string.pref_appearance_tab_playlists_summary,
-                keywords = listOf("playlists", "tab", "navigation", "bottom bar"),
-                category = "Appearance",
-                screen = AppearancePreferencesScreen,
-                targetIndex = 5,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_appearance_tab_network_title,
-                summaryRes = R.string.pref_appearance_tab_network_summary,
-                keywords = listOf("network", "tab", "navigation", "bottom bar", "smb", "stream"),
-                category = "Appearance",
-                screen = AppearancePreferencesScreen,
-                targetIndex = 5,
             ))
             add(SearchablePreference(
                 titleRes = R.string.pref_appearance_unlimited_name_lines_title,
@@ -434,13 +371,6 @@ object SearchablePreferences {
                 category = "Player",
                 screen = PlayerPreferencesScreen,
                 targetIndex = 1,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_player_background_playback,
-                keywords = listOf("background", "playback", "audio", "service", "music", "mini", "player"),
-                category = "Player",
-                screen = PlayerPreferencesScreen,
-                targetIndex = 3,
             ))
             add(SearchablePreference(
                 titleRes = R.string.pref_player_play_in_mini_player,
@@ -969,14 +899,6 @@ object SearchablePreferences {
                 targetIndex = 1,
             ))
             add(SearchablePreference(
-                titleRes = R.string.pref_subtitles_autoload_title,
-                summaryRes = R.string.pref_subtitles_autoload_summary,
-                keywords = listOf("autoload", "automatic", "subtitles", "external", "load"),
-                category = "Subtitles",
-                screen = SubtitlesPreferencesScreen,
-                targetIndex = 1,
-            ))
-            add(SearchablePreference(
                 titleRes = R.string.player_sheets_sub_override_ass,
                 summaryRes = R.string.player_sheets_sub_override_ass_subtitle,
                 keywords = listOf("ass", "override", "subtitle", "ssa", "format", "style"),
@@ -1280,77 +1202,6 @@ object SearchablePreferences {
             ))
 
             // RexShorts preferences
-            add(SearchablePreference(
-                titleRes = R.string.pref_category_rexshorts_settings,
-                summaryRes = R.string.pref_category_rexshorts_settings_desc,
-                keywords = listOf("shorts", "rexshorts", "tiktok", "reels", "vertical", "video"),
-                category = "RexShorts",
-                screen = ShortsPreferencesScreen,
-                targetIndex = 0,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_enable_rexshorts,
-                summaryRes = R.string.pref_enable_rexshorts_summary,
-                keywords = listOf("shorts", "rexshorts", "enable", "disable", "tab", "vertical"),
-                category = "RexShorts",
-                screen = ShortsPreferencesScreen,
-                targetIndex = 1,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_auto_swipe_shorts,
-                summaryRes = R.string.pref_auto_swipe_shorts_summary,
-                keywords = listOf("auto swipe", "loop", "shorts", "rexshorts", "continuous"),
-                category = "RexShorts",
-                screen = ShortsPreferencesScreen,
-                targetIndex = 1,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_enable_glass_shorts_controls,
-                summaryRes = R.string.pref_enable_glass_shorts_controls_summary,
-                keywords = listOf("glass", "controls", "shorts", "rexshorts", "appearance", "blur"),
-                category = "RexShorts",
-                screen = ShortsPreferencesScreen,
-                targetIndex = 1,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_show_shorts_back_button,
-                summaryRes = R.string.pref_show_shorts_back_button_summary,
-                keywords = listOf("back button", "navigation", "shorts", "rexshorts", "controls"),
-                category = "RexShorts",
-                screen = ShortsPreferencesScreen,
-                targetIndex = 1,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_include_short_horizontal_videos,
-                summaryRes = R.string.pref_include_short_horizontal_videos_summary,
-                keywords = listOf("horizontal", "landscape", "short videos", "shorts", "rexshorts"),
-                category = "RexShorts",
-                screen = ShortsPreferencesScreen,
-                targetIndex = 3,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_max_horizontal_video_duration,
-                keywords = listOf("duration", "max duration", "minutes", "horizontal", "shorts"),
-                category = "RexShorts",
-                screen = ShortsPreferencesScreen,
-                targetIndex = 3,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_sourced_folders,
-                summaryRes = R.string.pref_sourced_folders_all,
-                keywords = listOf("sourced folders", "folders", "shorts", "source", "select"),
-                category = "RexShorts",
-                screen = ShortsPreferencesScreen,
-                targetIndex = 3,
-            ))
-            add(SearchablePreference(
-                titleRes = R.string.pref_blocked_videos,
-                summaryRes = R.string.pref_blocked_videos_summary,
-                keywords = listOf("blocked", "blacklist", "hide", "shorts", "manage"),
-                category = "RexShorts",
-                screen = ShortsPreferencesScreen,
-                targetIndex = 5,
-            ))
 
             // Integrations preferences
             add(SearchablePreference(

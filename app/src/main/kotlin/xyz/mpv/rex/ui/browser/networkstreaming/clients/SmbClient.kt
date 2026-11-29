@@ -3,6 +3,7 @@ package xyz.mpv.rex.ui.browser.networkstreaming.clients
 import android.net.Uri
 import android.util.Log
 import xyz.mpv.rex.domain.network.NetworkConnection
+import xyz.mpv.rex.domain.network.smbShareName
 import xyz.mpv.rex.domain.network.NetworkFile
 import xyz.mpv.rex.domain.network.SmbAuthMode
 import xyz.mpv.rex.utils.storage.FileTypeUtils
@@ -117,9 +118,9 @@ class SmbClient(connection: NetworkConnection) : BaseNetworkClient(connection) {
         }
         resolvedHostIp = resolvedAddress.hostAddress ?: connection.host
 
-        shareName = connection.path.trim('/')
+        shareName = connection.smbShareName
         if (shareName.isEmpty() || shareName.contains('/')) {
-            throw Exception("Share name required. Path should be just the share name (e.g., /Media).")
+            throw IllegalArgumentException("请填写 SMB 共享名，例如「媒体」或「媒体/相册」。")
         }
 
         smbConnection = smbClient?.connect(resolvedHostIp, connection.port)

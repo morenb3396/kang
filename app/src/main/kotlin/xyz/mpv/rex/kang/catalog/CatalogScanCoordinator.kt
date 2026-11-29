@@ -22,6 +22,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import xyz.mpv.rex.R
 import xyz.mpv.rex.domain.network.NetworkConnection
+import xyz.mpv.rex.domain.network.smbInitialPath
 import xyz.mpv.rex.repository.NetworkRepository
 
 class CatalogScanCoordinator(
@@ -39,7 +40,7 @@ class CatalogScanCoordinator(
     active = scope.launch {
       try {
         val secured = repository.getConnectionById(server.id) ?: return@launch
-        decodeRoots(server.scanRootsJson).ifEmpty { listOf("") }.forEach { path ->
+        decodeRoots(server.scanRootsJson).ifEmpty { listOf(secured.smbInitialPath) }.forEach { path ->
           val normalized = normalizeRemotePath(path)
           val root = ScanRoot("${server.id}:$normalized", server.id, normalized, server.name)
           scanRootDao.upsert(root)

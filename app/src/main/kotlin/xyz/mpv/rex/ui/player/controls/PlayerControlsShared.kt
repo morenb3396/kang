@@ -1,15 +1,11 @@
 package xyz.mpv.rex.ui.player.controls
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -19,7 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,14 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.Bookmarks
-import androidx.compose.material.icons.filled.Camera
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FitScreen
-import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Repeat
@@ -45,44 +33,40 @@ import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.ShuffleOn
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOutMap
-import androidx.compose.material.icons.filled.Flip
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Headset
-import androidx.compose.material.icons.filled.HeadsetOff
-import androidx.compose.material.icons.filled.BlurOn
-import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.HighQuality
-import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.ui.draw.rotate
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface as M3Surface
 import xyz.mpv.rex.ui.player.controls.components.glassSurface
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import `is`.xyz.mpv.MPVLib
+import kotlinx.coroutines.delay
+import xyz.mpv.rex.domain.network.NetworkProtocol
+import xyz.mpv.rex.ui.browser.networkstreaming.proxy.NetworkStreamingProxy
+import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import xyz.mpv.rex.R
 import xyz.mpv.rex.preferences.PlayerButton
+import xyz.mpv.rex.preferences.isAvailableInKang
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.ui.player.Panels
 import xyz.mpv.rex.ui.player.PlayerActivity
@@ -90,12 +74,42 @@ import xyz.mpv.rex.ui.player.PlayerViewModel
 import xyz.mpv.rex.ui.player.Sheets
 import xyz.mpv.rex.ui.player.VideoAspect
 import xyz.mpv.rex.ui.player.controls.components.sheets.toFixed
-import xyz.mpv.rex.ui.player.controls.components.sheets.ChapterSheetItem
 import xyz.mpv.rex.ui.player.controls.components.ControlsButton
-import xyz.mpv.rex.ui.player.controls.components.CurrentChapter
 import xyz.mpv.rex.ui.theme.controlColor
 import xyz.mpv.rex.ui.theme.spacing
 import dev.vivvvek.seeker.Segment
+
+@Composable
+internal fun SmbReadRate() {
+  val rate by produceState<Long?>(null) {
+    while (true) {
+      value = runCatching {
+        val path = MPVLib.getPropertyString("path")
+        if (path != null && NetworkStreamingProxy.isRegisteredStream(path, NetworkProtocol.SMB)) {
+          MPVLib.getPropertyDouble("cache-speed")?.toLong()?.coerceAtLeast(0) ?: 0L
+        } else {
+          null
+        }
+      }.getOrNull()
+      delay(1_000)
+    }
+  }
+  val bytesPerSecond = rate ?: return
+  val label = if (bytesPerSecond >= 1024 * 1024) {
+    String.format(Locale.ROOT, "%.1f MB/s", bytesPerSecond / (1024.0 * 1024))
+  } else {
+    "${bytesPerSecond / 1024} KB/s"
+  }
+  Box(Modifier.widthIn(min = 84.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterEnd) {
+    Text(
+      text = label,
+      color = LocalContentColor.current,
+      style = MaterialTheme.typography.labelMedium,
+      maxLines = 1,
+      modifier = Modifier.semantics { contentDescription = "SMB 拉取速度 $label" },
+    )
+  }
+}
 
 @Composable
 fun RenderPlayerButton(
@@ -118,6 +132,8 @@ fun RenderPlayerButton(
   buttonSize: Dp = 40.dp,
   isMoreSheet: Boolean = false,
 ) {
+  if (!button.isAvailableInKang()) return
+
   val appearancePreferences = org.koin.compose.koinInject<xyz.mpv.rex.preferences.AppearancePreferences>()
   val gesturePreferences = org.koin.compose.koinInject<xyz.mpv.rex.preferences.GesturePreferences>()
   val doubleTapChapterToSkip by gesturePreferences.doubleTapChapterToSkip.collectAsState()
@@ -276,79 +292,6 @@ fun RenderPlayerButton(
             }
           }
         }
-      }
-    }
-
-    PlayerButton.BOOKMARKS_CHAPTERS -> {
-      // Always available: bookmarks can be created even when the file has no embedded chapters,
-      // so this is the entry point that makes "Add bookmark here" reachable.
-      // Double-tap skips to the next stop, whether that is a chapter or a manual bookmark.
-      val onNextChapter: (() -> Unit)? =
-        if (doubleTapChapterToSkip) {
-          {
-            clickEvent()
-            viewModel.seekToNextStop()
-          }
-        } else null
-      // Long-press adds a bookmark at the current position (same affordance as a pin button).
-      val onAddBookmarkHere: (() -> Unit) = {
-        clickEvent()
-        viewModel.addBookmark()
-      }
-      // Title follows the same merged timeline as the sheet, so a bookmark in range wins
-      // over the chapter that merely contains it. Comes from the view model so a jump shows its
-      // target immediately, before mpv re-publishes chapter/time-pos.
-      val currentStopTitle = viewModel.currentStopLineup.collectAsState().value.active?.let { item ->
-        when (item) {
-          is ChapterSheetItem.BookmarkItem -> item.bookmark.title
-          is ChapterSheetItem.ChapterItem -> item.chapter.name
-        }
-      }
-      if (isMoreSheet) {
-        Surface(
-          shape = itemShape,
-          color = surfaceColor,
-          contentColor = contentColor,
-          border = borderColor,
-          modifier = Modifier
-            .height(buttonSize)
-            .clip(itemShape)
-            .combinedClickable(
-              onClick = {
-                clickEvent()
-                onOpenSheet(Sheets.Chapters)
-              },
-              onDoubleClick = onNextChapter,
-              onLongClick = onAddBookmarkHere,
-            )
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-            modifier = Modifier.padding(horizontal = MaterialTheme.spacing.smaller)
-          ) {
-            Icon(
-              imageVector = Icons.Default.Bookmarks,
-              contentDescription = null,
-              modifier = Modifier.size(24.dp)
-            )
-            Text(
-              text = currentStopTitle ?: stringResource(R.string.bookmarks),
-              style = MaterialTheme.typography.bodyMedium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.widthIn(max = 200.dp)
-            )
-          }
-        }
-      } else {
-        ControlsButton(
-          Icons.Default.Bookmarks,
-          onClick = { onOpenSheet(Sheets.Chapters) },
-          onDoubleClick = onNextChapter,
-          onLongClick = onAddBookmarkHere,
-          modifier = Modifier.size(buttonSize),
-        )
       }
     }
 
@@ -522,51 +465,6 @@ fun RenderPlayerButton(
       }
     }
 
-    PlayerButton.FRAME_NAVIGATION -> {
-      val isExpanded by viewModel.isFrameNavigationExpanded.collectAsState()
-      val isActive = isExpanded
-
-      if (isMoreSheet) {
-          Surface(
-            shape = itemShape,
-            color = if (isActive) activeSurfaceColor else surfaceColor,
-            contentColor = if (isActive) activeContentColor else contentColor,
-            border = if (isActive) activeBorderColor else borderColor,
-            modifier = Modifier
-              .height(buttonSize)
-              .clip(itemShape)
-              .clickable {
-                viewModel.toggleFrameNavigationExpanded()
-                onOpenSheet(Sheets.None)
-              }
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-              modifier = Modifier.padding(horizontal = MaterialTheme.spacing.smaller)
-            ) {
-              Icon(
-                imageVector = Icons.Default.Camera,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp)
-              )
-              Text(
-                text = stringResource(R.string.frame_nav),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-              )
-            }
-          }
-      } else {
-        ControlsButton(
-          icon = Icons.Default.Camera,
-          onClick = viewModel::toggleFrameNavigationExpanded,
-          isActive = isActive,
-          modifier = Modifier.size(buttonSize),
-        )
-      }
-    }
-
     PlayerButton.PICTURE_IN_PICTURE -> {
       if (isMoreSheet) {
           Surface(
@@ -665,238 +563,16 @@ fun RenderPlayerButton(
       }
     }
 
-    PlayerButton.VIDEO_ZOOM -> {
-      val isZoomed = kotlin.math.abs(currentZoom) >= 0.005f
-      if (isZoomed || isMoreSheet) {
-        @OptIn(ExperimentalFoundationApi::class)
-        Surface(
-          shape = itemShape,
-          color = if (isZoomed) activeSurfaceColor else surfaceColor,
-          contentColor = if (isZoomed && !hideBackground) activeContentColor else contentColor,
-          tonalElevation = 0.dp,
-          shadowElevation = 0.dp,
-          border = if (isZoomed) activeBorderColor else borderColor,
-          modifier = Modifier
-            .height(buttonSize)
-            .animateContentSize()
-            .clip(itemShape)
-            .combinedClickable(
-              interactionSource = remember { MutableInteractionSource() },
-              indication = ripple(bounded = true),
-              onClick = {
-                clickEvent()
-                onOpenSheet(Sheets.VideoZoom)
-              },
-              onLongClick = {
-                clickEvent()
-                viewModel.setVideoZoom(0f)
-              },
-            ),
-        ) {
-         Box(contentAlignment = Alignment.Center) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(
-              horizontal = MaterialTheme.spacing.smaller,
-              vertical = MaterialTheme.spacing.smaller,
-            ),
-          ) {
-            Icon(
-              imageVector = Icons.Default.ZoomIn,
-              contentDescription = stringResource(R.string.video_zoom),
-              tint = if (isZoomed && !hideBackground) activeContentColor else contentColor,
-              modifier = Modifier.size(24.dp),
-            )
-            Text(
-              text = String.format("%.0f%%", currentZoom * 100),
-              maxLines = 1,
-              style = MaterialTheme.typography.bodyMedium,
-              modifier = Modifier.padding(start = 4.dp),
-            )
-          }
-          if (hideBackground && isZoomed) {
-            Box(
-              modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 3.dp)
-                .size(width = 12.dp, height = 2.dp)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(contentColor),
-            )
-          }
-         }
-        }
-      } else {
-        ControlsButton(
-          Icons.Default.ZoomIn,
-          onClick = {
-            clickEvent()
-            onOpenSheet(Sheets.VideoZoom)
-          },
-          onLongClick = { viewModel.setVideoZoom(0f) },
-          modifier = Modifier.size(buttonSize),
-        )
-      }
-    }
-
-    PlayerButton.LOCK_CONTROLS -> {
-      if (isMoreSheet) {
-          Surface(
-            shape = itemShape,
-            color = surfaceColor,
-            contentColor = contentColor,
-            border = borderColor,
-            modifier = Modifier
-              .height(buttonSize)
-              .clip(itemShape)
-              .clickable { viewModel.lockControls() }
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-              modifier = Modifier.padding(horizontal = MaterialTheme.spacing.smaller)
-            ) {
-              Icon(
-                imageVector = Icons.Default.LockOpen,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp)
-              )
-              Text(
-                text = stringResource(R.string.lock),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-              )
-            }
-          }
-      } else {
-          ControlsButton(
-            Icons.Default.LockOpen,
-            onClick = viewModel::lockControls,
-            modifier = Modifier.size(buttonSize),
-          )
-      }
-    }
-
-    PlayerButton.AUDIO_TRACK -> {
-      if (isMoreSheet) {
-          Surface(
-            shape = itemShape,
-            color = surfaceColor,
-            contentColor = contentColor,
-            border = borderColor,
-            modifier = Modifier
-              .height(buttonSize)
-              .clip(itemShape)
-              .clickable { onOpenSheet(Sheets.AudioTracks) }
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-              modifier = Modifier.padding(horizontal = MaterialTheme.spacing.smaller)
-            ) {
-              Icon(
-                imageVector = Icons.Default.Audiotrack,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp)
-              )
-              Text(
-                text = stringResource(R.string.audio),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-              )
-            }
-          }
-      } else {
-          ControlsButton(
-            Icons.Default.Audiotrack,
-            onClick = { onOpenSheet(Sheets.AudioTracks) },
-            onLongClick = { onOpenPanel(Panels.AudioDelay) },
-            modifier = Modifier.size(buttonSize),
-          )
-      }
-    }
-
-    PlayerButton.SUBTITLES -> {
-      if (isMoreSheet) {
-          Surface(
-            shape = itemShape,
-            color = surfaceColor,
-            contentColor = contentColor,
-            border = borderColor,
-            modifier = Modifier
-              .height(buttonSize)
-              .clip(itemShape)
-              .clickable { onOpenSheet(Sheets.SubtitleTracks) }
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-              modifier = Modifier.padding(horizontal = MaterialTheme.spacing.smaller)
-            ) {
-              Icon(
-                imageVector = Icons.Default.Subtitles,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp)
-              )
-              Text(
-                text = stringResource(R.string.subtitles),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-              )
-            }
-          }
-      } else {
-          ControlsButton(
-            Icons.Default.Subtitles,
-            onClick = { onOpenSheet(Sheets.SubtitleTracks) },
-            onLongClick = { onOpenPanel(Panels.SubtitleDelay) },
-            modifier = Modifier.size(buttonSize),
-          )
-      }
-    }
-
     PlayerButton.MORE_OPTIONS -> {
       if (isMoreSheet) {
           // Hide more options inside more options sheet
       } else {
+          SmbReadRate()
           ControlsButton(
             Icons.Default.MoreVert,
             onClick = { onOpenSheet(Sheets.More) },
-            onLongClick = { onOpenPanel(Panels.VideoFilters) },
             modifier = Modifier.size(buttonSize),
           )
-      }
-    }
-
-    PlayerButton.CURRENT_CHAPTER -> {
-      if (isPortrait || isMoreSheet) {
-      } else {
-        val currentStop = viewModel.currentStopLineup.collectAsState().value.active
-        // Only rendered once there is a real stop to report. On a file with neither chapters nor
-        // bookmarks a "00:00" pill would be invented chrome; the Chapters/Bookmarks button is
-        // always available, so making the first bookmark never depends on this pill.
-        currentStop?.let { stop ->
-          CurrentChapter(
-            chapter = dev.vivvvek.seeker.Segment(
-              name = when (stop) {
-                is ChapterSheetItem.BookmarkItem -> stop.bookmark.title
-                is ChapterSheetItem.ChapterItem -> stop.chapter.name
-              },
-              start = stop.startSeconds,
-            ),
-            onClick = {
-              clickEvent()
-              onOpenSheet(Sheets.Chapters)
-            },
-            onDoubleClick = if (doubleTapChapterToSkip) {
-              {
-                clickEvent()
-                viewModel.seekToNextStop()
-              }
-            } else null,
-          )
-        }
       }
     }
 
@@ -951,60 +627,6 @@ fun RenderPlayerButton(
       }
     }
 
-    PlayerButton.CUSTOM_SKIP -> {
-      val playerPreferences = org.koin.compose.koinInject<xyz.mpv.rex.preferences.PlayerPreferences>()
-      val customSkipDuration by playerPreferences.customSkipDuration.collectAsState()
-      if (isMoreSheet) {
-          @OptIn(ExperimentalFoundationApi::class)
-          Surface(
-            shape = itemShape,
-            color = surfaceColor,
-            contentColor = contentColor,
-            border = borderColor,
-            modifier = Modifier
-              .height(buttonSize)
-              .clip(itemShape)
-              .combinedClickable(
-                onClick = {
-                  clickEvent()
-                  viewModel.seekBy(customSkipDuration)
-                },
-                onLongClick = {
-                  clickEvent()
-                  onOpenSheet(Sheets.CustomSkipDuration)
-                }
-              )
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-              modifier = Modifier.padding(horizontal = MaterialTheme.spacing.smaller)
-            ) {
-              Icon(
-                imageVector = Icons.Default.FastForward,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp)
-              )
-              Text(
-                text = stringResource(R.string.skip_seconds, customSkipDuration),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-              )
-            }
-          }
-      } else {
-          ControlsButton(
-            icon = Icons.Default.FastForward,
-            onClick = { viewModel.seekBy(customSkipDuration) },
-            onLongClick = {
-              clickEvent()
-              onOpenSheet(Sheets.CustomSkipDuration)
-            },
-            modifier = Modifier.size(buttonSize),
-          )
-      }
-    }
-
     PlayerButton.SHUFFLE -> {
       // Only show shuffle button if there's a playlist (more than one video)
       if (viewModel.hasPlaylistSupport()) {
@@ -1046,326 +668,6 @@ fun RenderPlayerButton(
               modifier = Modifier.size(buttonSize),
             )
         }
-      }
-    }
-
-    PlayerButton.MIRROR -> {
-      val isMirrored by viewModel.isMirrored.collectAsState()
-      
-      if (isMoreSheet) {
-          Surface(
-            shape = itemShape,
-            color = if (isMirrored) activeSurfaceColor else surfaceColor,
-            contentColor = if (isMirrored) activeContentColor else contentColor,
-            border = if (isMirrored) activeBorderColor else borderColor,
-            modifier = Modifier
-              .height(buttonSize)
-              .clip(itemShape)
-              .clickable { viewModel.toggleMirroring() }
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-              modifier = Modifier.padding(horizontal = MaterialTheme.spacing.smaller)
-            ) {
-              Icon(
-                imageVector = Icons.Default.Flip,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp)
-              )
-              Text(
-                text = if (isMirrored) stringResource(R.string.mirrored) else stringResource(R.string.mirror),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-              )
-            }
-          }
-      } else {
-          ControlsButton(
-            icon = Icons.Default.Flip,
-            onClick = viewModel::toggleMirroring,
-            isActive = isMirrored,
-            modifier = Modifier.size(buttonSize),
-          )
-      }
-    }
-
-    PlayerButton.VERTICAL_FLIP -> {
-      val isVerticalFlipped by viewModel.isVerticalFlipped.collectAsState()
-      
-      if (isMoreSheet) {
-          Surface(
-            shape = itemShape,
-            color = if (isVerticalFlipped) activeSurfaceColor else surfaceColor,
-            contentColor = if (isVerticalFlipped) activeContentColor else contentColor,
-            border = if (isVerticalFlipped) activeBorderColor else borderColor,
-            modifier = Modifier
-              .height(buttonSize)
-              .clip(itemShape)
-              .clickable { viewModel.toggleVerticalFlip() }
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-              modifier = Modifier.padding(horizontal = MaterialTheme.spacing.smaller)
-            ) {
-              Icon(
-                imageVector = Icons.Default.Flip,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp).rotate(90f)
-              )
-              Text(
-                text = if (isVerticalFlipped) stringResource(R.string.flipped) else stringResource(R.string.flip_vertical),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-              )
-            }
-          }
-      } else {
-          Surface(
-            shape = itemShape,
-            color = if (isVerticalFlipped) activeSurfaceColor else surfaceColor,
-            contentColor = if (isVerticalFlipped && !hideBackground) activeContentColor else contentColor,
-            border = if (isVerticalFlipped) activeBorderColor else borderColor,
-            modifier = Modifier
-              .size(buttonSize)
-              .clip(itemShape)
-              .clickable(onClick = viewModel::toggleVerticalFlip),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(
-                imageVector = Icons.Default.Flip,
-                contentDescription = stringResource(R.string.flip_vertical_desc),
-                tint = if (isVerticalFlipped && !hideBackground) activeContentColor else contentColor,
-                modifier = Modifier
-                  .padding(MaterialTheme.spacing.smaller)
-                  .size(24.dp)
-                  .rotate(90f),
-              )
-              if (hideBackground && isVerticalFlipped) {
-                Box(
-                  modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 3.dp)
-                    .size(width = 12.dp, height = 2.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(contentColor),
-                )
-              }
-            }
-          }
-      }
-    }
-
-    PlayerButton.AB_LOOP -> {
-      val isExpanded by viewModel.isABLoopExpanded.collectAsState()
-      val loopA by viewModel.abLoopA.collectAsState()
-      val loopB by viewModel.abLoopB.collectAsState()
-      val isActive = loopA != null || loopB != null || isExpanded
-
-      if (isMoreSheet) {
-          Surface(
-            shape = itemShape,
-            color = if (isActive) activeSurfaceColor else surfaceColor,
-            contentColor = if (isActive) activeContentColor else contentColor,
-            border = if (isActive) activeBorderColor else borderColor,
-            modifier = Modifier
-              .height(buttonSize)
-              .clip(itemShape)
-              .clickable {
-                viewModel.toggleABLoopExpanded()
-                onOpenSheet(Sheets.None)
-              }
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-              modifier = Modifier.padding(horizontal = MaterialTheme.spacing.smaller)
-            ) {
-              Text(
-                text = stringResource(R.string.ab_loop_short),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-              )
-              Text(
-                text = stringResource(R.string.loop),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-              )
-            }
-          }
-      } else {
-        Surface(
-          shape = itemShape,
-          color = if (isActive) activeSurfaceColor else surfaceColor,
-          border = if (isActive) activeBorderColor else borderColor,
-          modifier = Modifier
-            .size(buttonSize)
-            .clip(itemShape)
-            .clickable(onClick = viewModel::toggleABLoopExpanded),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Text(
-              text = stringResource(R.string.ab_loop_short),
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-              color = if (isActive && !hideBackground) activeContentColor else contentColor,
-            )
-            if (hideBackground && isActive) {
-              Box(
-                modifier = Modifier
-                  .align(Alignment.BottomCenter)
-                  .padding(bottom = 3.dp)
-                  .size(width = 12.dp, height = 2.dp)
-                  .clip(androidx.compose.foundation.shape.CircleShape)
-                  .background(contentColor),
-              )
-            }
-          }
-        }
-      }
-    }
-
-    PlayerButton.BACKGROUND_PLAYBACK -> {
-      val audioPreferences = org.koin.compose.koinInject<xyz.mpv.rex.preferences.AudioPreferences>()
-      val automaticBackgroundPlayback by audioPreferences.automaticBackgroundPlayback.collectAsState()
-      val icon = if (automaticBackgroundPlayback) Icons.Default.Headset else Icons.Default.HeadsetOff
-
-      if (isMoreSheet) {
-          Surface(
-            shape = itemShape,
-            color = surfaceColor,
-            contentColor = contentColor,
-            border = borderColor,
-            modifier = Modifier
-              .height(buttonSize)
-              .clip(itemShape)
-              .combinedClickable(
-                onClick = { audioPreferences.automaticBackgroundPlayback.set(!automaticBackgroundPlayback) },
-                onLongClick = { activity.triggerBackgroundPlayback() },
-                interactionSource = remember { MutableInteractionSource() },
-                indication = ripple()
-              )
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-              modifier = Modifier.padding(horizontal = MaterialTheme.spacing.smaller)
-            ) {
-              Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp)
-              )
-              Text(
-                text = stringResource(R.string.background_playback),
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-              )
-            }
-          }
-      } else {
-          ControlsButton(
-            icon = icon,
-            onClick = { audioPreferences.automaticBackgroundPlayback.set(!automaticBackgroundPlayback) },
-            onLongClick = { activity.triggerBackgroundPlayback() },
-            isActive = automaticBackgroundPlayback,
-            modifier = Modifier.size(buttonSize),
-          )
-      }
-    }
-
-    PlayerButton.AMBIENT_MODE -> {
-        val isAmbientEnabled by viewModel.isAmbientEnabled.collectAsState()
-        
-        if (isMoreSheet) {
-            Surface(
-              shape = itemShape,
-              color = if (isAmbientEnabled) activeSurfaceColor else surfaceColor,
-              contentColor = if (isAmbientEnabled) activeContentColor else contentColor,
-              border = if (isAmbientEnabled) activeBorderColor else borderColor,
-              modifier = Modifier
-                .height(buttonSize)
-                .clip(itemShape)
-                .clickable { viewModel.toggleAmbientMode() }
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-                modifier = Modifier.padding(horizontal = MaterialTheme.spacing.smaller)
-              ) {
-                Icon(
-                  imageVector = if (isAmbientEnabled) Icons.Filled.BlurOn else Icons.Outlined.BlurOn,
-                  contentDescription = null,
-                  modifier = Modifier.size(24.dp)
-                )
-                Text(
-                  text = stringResource(R.string.ambient),
-                  style = MaterialTheme.typography.bodyMedium,
-                  maxLines = 1,
-                )
-              }
-            }
-        } else {
-            ControlsButton(
-              icon = if (isAmbientEnabled) Icons.Filled.BlurOn else Icons.Outlined.BlurOn,
-              title = stringResource(R.string.ambience_mode),
-              onClick = {
-                clickEvent()
-                viewModel.toggleAmbientMode()
-              },
-              isActive = isAmbientEnabled,
-              modifier = Modifier.size(buttonSize),
-            )
-        }
-    }
-
-    PlayerButton.SLEEP_TIMER -> {
-      val remainingTime by viewModel.remainingTime.collectAsState()
-      val isActive = remainingTime > 0
-
-      if (isMoreSheet) {
-          Surface(
-            shape = itemShape,
-            color = if (isActive) activeSurfaceColor else surfaceColor,
-            contentColor = if (isActive) activeContentColor else contentColor,
-            border = if (isActive) activeBorderColor else borderColor,
-            modifier = Modifier
-              .height(buttonSize)
-              .clip(itemShape)
-              .clickable {
-                onOpenSheet(Sheets.SleepTimer)
-              }
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.extraSmall),
-              modifier = Modifier.padding(horizontal = MaterialTheme.spacing.smaller)
-            ) {
-              Icon(
-                imageVector = Icons.Outlined.Timer,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp)
-              )
-              Text(
-                text = if (isActive) {
-                  android.text.format.DateUtils.formatElapsedTime(remainingTime.toLong())
-                } else {
-                  stringResource(R.string.sleep_timer)
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-              )
-            }
-          }
-      } else {
-        ControlsButton(
-          icon = Icons.Outlined.Timer,
-          title = stringResource(R.string.sleep_timer),
-          onClick = { onOpenSheet(Sheets.SleepTimer) },
-          isActive = isActive,
-          modifier = Modifier.size(buttonSize),
-        )
       }
     }
 
@@ -1418,7 +720,7 @@ fun RenderPlayerButton(
       }
     }
 
-    PlayerButton.NONE -> { /* Do nothing */
+    else -> { /* Do nothing */
     }
   }
 }

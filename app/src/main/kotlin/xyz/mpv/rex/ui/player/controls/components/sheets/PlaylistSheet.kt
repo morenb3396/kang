@@ -248,7 +248,7 @@ fun PlaylistSheet(
               ) {
                 Icon(
                   imageVector = Icons.Default.Close,
-                  contentDescription = "Cancel Selection",
+                  contentDescription = "取消选择",
                   tint = MaterialTheme.colorScheme.onSurface
                 )
               }
@@ -271,7 +271,7 @@ fun PlaylistSheet(
             ) {
               Icon(
                 imageVector = Icons.Default.Delete,
-                contentDescription = "Delete Selected",
+                contentDescription = "删除所选项目",
                 tint = if (selectedIndexes.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
               )
             }
@@ -296,7 +296,7 @@ fun PlaylistSheet(
             ) {
               Icon(
                 imageVector = Icons.Default.Check,
-                contentDescription = "Done",
+                contentDescription = "完成",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
               )
             }
@@ -338,7 +338,7 @@ fun PlaylistSheet(
             ) {
               Icon(
                 imageVector = Icons.Default.Close,
-                contentDescription = "Close Search",
+                contentDescription = "关闭搜索",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
               )
             }
@@ -387,7 +387,7 @@ fun PlaylistSheet(
               ) {
                 Icon(
                   imageVector = Icons.Default.Search,
-                  contentDescription = "Search",
+                  contentDescription = "搜索",
                   tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
               }
@@ -397,7 +397,7 @@ fun PlaylistSheet(
               ) {
                 Icon(
                   imageVector = Icons.Outlined.SwapVert,
-                  contentDescription = "Reorder",
+                  contentDescription = "调整顺序",
                   tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
               }
@@ -451,7 +451,7 @@ fun PlaylistSheet(
                     ) {
                       Icon(
                         imageVector = Icons.Default.DragHandle,
-                        contentDescription = "Drag to reorder",
+                        contentDescription = "拖动以调整顺序",
                         tint = accentColor,
                       )
                     }
@@ -588,7 +588,7 @@ fun PlaylistTrackListItem(
         thumbnail?.let { bmp ->
           Image(
             bitmap = bmp.asImageBitmap(),
-            contentDescription = "Thumbnail",
+            contentDescription = "缩略图",
             modifier = Modifier.matchParentSize(),
             contentScale = ContentScale.Crop,
           )

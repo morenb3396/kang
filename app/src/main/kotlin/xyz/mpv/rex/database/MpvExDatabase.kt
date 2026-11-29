@@ -1,5 +1,8 @@
 package xyz.mpv.rex.database
 
+import xyz.mpv.rex.kang.recording.FlightRecord
+import xyz.mpv.rex.kang.recording.FlightRecordDao
+import xyz.mpv.rex.kang.recording.FlightRecordVideo
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
@@ -31,6 +34,9 @@ import xyz.mpv.rex.kang.catalog.CatalogDao
 import xyz.mpv.rex.kang.catalog.CatalogDirectory
 import xyz.mpv.rex.kang.catalog.ScanRoot
 import xyz.mpv.rex.kang.catalog.ScanRootDao
+import xyz.mpv.rex.kang.catalog.ShortsIndexDao
+import xyz.mpv.rex.kang.catalog.IndexedShortsRoot
+import xyz.mpv.rex.kang.catalog.ShortsIndexMedia
 
 @Database(
   entities = [
@@ -48,8 +54,12 @@ import xyz.mpv.rex.kang.catalog.ScanRootDao
     FolderAggregateEntity::class,
     CatalogDirectory::class,
     ScanRoot::class,
+    FlightRecord::class,
+    FlightRecordVideo::class,
+    IndexedShortsRoot::class,
+    ShortsIndexMedia::class,
   ],
-  version = 21,
+  version = 25,
   exportSchema = true,
 )
 @TypeConverters(NetworkProtocolConverter::class, CatalogConverters::class)
@@ -66,6 +76,8 @@ abstract class MpvExDatabase : RoomDatabase() {
 
   abstract fun shortsMediaDao(): ShortsMediaDao
 
+  abstract fun shortsIndexDao(): ShortsIndexDao
+
   abstract fun hybridMediaDao(): HybridMediaDao
 
   abstract fun mediaPlayCountDao(): MediaPlayCountDao
@@ -77,4 +89,5 @@ abstract class MpvExDatabase : RoomDatabase() {
   abstract fun catalogDao(): CatalogDao
 
   abstract fun scanRootDao(): ScanRootDao
+  abstract fun flightRecordDao(): FlightRecordDao
 }

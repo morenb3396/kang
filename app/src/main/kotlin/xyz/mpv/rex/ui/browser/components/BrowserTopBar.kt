@@ -1,5 +1,7 @@
 package xyz.mpv.rex.ui.browser.components
 
+import xyz.mpv.rex.ui.theme.kangChromeColor
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -233,11 +235,11 @@ private fun NormalTopBar(
 
   TopAppBar(
     colors = TopAppBarDefaults.topAppBarColors(
-      containerColor = if (MaterialTheme.colorScheme.background == Color.Black) {
+      containerColor = kangChromeColor(if (MaterialTheme.colorScheme.background == Color.Black) {
         Color.Black
       } else {
         MaterialTheme.colorScheme.surfaceContainer
-      },
+      }),
     ),
     title = {
       val titleModifier = Modifier
@@ -451,11 +453,11 @@ private fun SelectionTopBar(
 
   TopAppBar(
     colors = TopAppBarDefaults.topAppBarColors(
-      containerColor = if (MaterialTheme.colorScheme.background == Color.Black) {
+      containerColor = kangChromeColor(if (MaterialTheme.colorScheme.background == Color.Black) {
         Color.Black
       } else {
         MaterialTheme.colorScheme.surfaceContainer
-      },
+      }),
     ),
     title = {
       Box {

@@ -28,7 +28,6 @@ import xyz.mpv.rex.utils.media.ChecksumUtils
 import xyz.mpv.rex.utils.media.MediaInfoParser
 import `is`.xyz.mpv.MPVLib
 import kotlinx.collections.immutable.persistentListOf
-import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,8 +48,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -66,11 +63,9 @@ import xyz.mpv.rex.ui.player.managers.CustomButtonManager
 import xyz.mpv.rex.ui.player.managers.BookmarkManager
 import xyz.mpv.rex.ui.player.managers.PlaybackManager
 import xyz.mpv.rex.ui.player.managers.PlayerGestureManager
-import xyz.mpv.rex.ui.player.managers.PlayerSnapshotManager
 import xyz.mpv.rex.ui.player.managers.PlaylistManager
 import xyz.mpv.rex.ui.player.managers.SubtitleManager
 import xyz.mpv.rex.ui.player.managers.TrackManager
-import xyz.mpv.rex.ui.player.managers.VideoFlipFilterManager
 import xyz.mpv.rex.ui.player.controls.components.sheets.ChapterSheetItem
 import xyz.mpv.rex.ui.player.controls.components.sheets.activeChapterSheetItem
 import xyz.mpv.rex.ui.player.controls.components.sheets.mergeChapterSheetItems
@@ -180,14 +175,6 @@ class PlayerViewModel(
     onPreciseDurationChanged = { _preciseDuration.value = it }
   )
   val trackManager: TrackManager get() = _trackManager
-
-  /**
-   * Manager for snapshots and screenshots.
-   */
-  private val _snapshotManager by lazy {
-    PlayerSnapshotManager(playerPreferences)
-  }
-  val snapshotManager: PlayerSnapshotManager get() = _snapshotManager
 
   /**
    * Manager for touch gestures, double-tap seek, and gesture action mapping.
@@ -468,16 +455,7 @@ class PlayerViewModel(
   val isSeekingForwards: StateFlow<Boolean> get() = _gestureManager.isSeekingForwards
 
   // Frame navigation
-  private val _currentFrame = MutableStateFlow(0)
-  val currentFrame: StateFlow<Int> = _currentFrame.asStateFlow()
 
-  private val _totalFrames = MutableStateFlow(0)
-  val totalFrames: StateFlow<Int> = _totalFrames.asStateFlow()
-
-  private val _isFrameNavigationExpanded = MutableStateFlow(false)
-  val isFrameNavigationExpanded: StateFlow<Boolean> = _isFrameNavigationExpanded.asStateFlow()
-
-  val isSnapshotLoading: StateFlow<Boolean> get() = _snapshotManager.isSnapshotLoading
 
   // Video zoom
   private val _videoZoom = MutableStateFlow(0f)
@@ -502,11 +480,6 @@ class PlayerViewModel(
     }
   )
   val currentAspectRatio: StateFlow<Double> = _currentAspectRatio.asStateFlow()
-
-  // Timer
-  private var timerJob: Job? = null
-  private val _remainingTime = MutableStateFlow(0)
-  val remainingTime: StateFlow<Int> = _remainingTime.asStateFlow()
 
   // Media title for subtitle association
   private val _mediaTitle = MutableStateFlow("")
@@ -606,38 +579,6 @@ class PlayerViewModel(
   private val _shuffleEnabled = MutableStateFlow(false)
   val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
-  // A-B Loop state
-  val abLoopA: StateFlow<Double?> = _playlistManager.abLoopA
-  val abLoopB: StateFlow<Double?> = _playlistManager.abLoopB
-
-  private val _isABLoopExpanded = MutableStateFlow(false)
-  val isABLoopExpanded: StateFlow<Boolean> = _isABLoopExpanded.asStateFlow()
-
-  // Mirroring state
-  private val _isMirrored = MutableStateFlow(false)
-  val isMirrored: StateFlow<Boolean> = _isMirrored.asStateFlow()
-
-  // Vertical flip state
-  private val _isVerticalFlipped = MutableStateFlow(false)
-  val isVerticalFlipped: StateFlow<Boolean> = _isVerticalFlipped.asStateFlow()
-
-  private val videoFlipFilterManager = VideoFlipFilterManager()
-
-  // ==================== Ambience Mode ======================================
-  val ambientController = xyz.mpv.rex.ui.player.ambient.AmbientController(
-    playerPreferences = playerPreferences,
-    scope = viewModelScope,
-    onShowText = { isOn ->
-      val text = host.context.getString(
-        if (isOn) R.string.ambient_mode_on else R.string.ambient_mode_off
-      )
-      playerUpdate.value = PlayerUpdates.ShowText(text)
-    }
-  )
-
-  // Expose ambient mode state through the controller
-  val isAmbientEnabled: StateFlow<Boolean> = ambientController.isAmbientEnabled
-
   init {
     // Track selection is now handled by TrackSelector in PlayerActivity
 
@@ -697,20 +638,11 @@ class PlayerViewModel(
       }
     }
 
-    // Monitor duration and AB loop changes to automatically enable precise seeking
+    // Keep precise seeking for short clips and when explicitly enabled.
     viewModelScope.launch {
-      combine(
-        MPVLib.propInt["duration"],
-        abLoopA,
-        abLoopB
-      ) { duration, loopA, loopB ->
-        Triple(duration, loopA, loopB)
-      }.collect { (duration, loopA, loopB) ->
-        val videoDuration = duration ?: 0
-        // Use precise seeking for videos shorter than 2 minutes, or if AB loop is active, or if preference is enabled
-        val isLoopActive = loopA != null || loopB != null
-        val shouldUsePreciseSeeking = playerPreferences.usePreciseSeeking.get() || (videoDuration in 1..119) || isLoopActive
-        
+      MPVLib.propInt["duration"].collect { duration ->
+        val shouldUsePreciseSeeking = playerPreferences.usePreciseSeeking.get() || (duration ?: 0) in 1..119
+
         // Update hr-seek settings dynamically
         MPVLib.setPropertyString("hr-seek", if (shouldUsePreciseSeeking) "yes" else "no")
         MPVLib.setPropertyString("hr-seek-framedrop", if (shouldUsePreciseSeeking) "no" else "yes")
@@ -856,26 +788,6 @@ class PlayerViewModel(
       )
   }
 
-  // ==================== Timer ====================
-
-  fun startTimer(seconds: Int) {
-    timerJob?.cancel()
-    _remainingTime.value = seconds
-    if (seconds < 1) return
-
-    timerJob =
-      viewModelScope.launch {
-        for (time in seconds downTo 0) {
-          _remainingTime.value = time
-          delay(1000)
-        }
-        MPVLib.setPropertyBoolean("pause", true)
-        showToast(host.context.getString(R.string.toast_sleep_timer_ended))
-      }
-  }
-
-  // ==================== Decoder ====================
-
   // ==================== Audio/Subtitle Management ====================
 
   fun addAudio(uri: Uri, select: Boolean = true, silent: Boolean = false) =
@@ -901,9 +813,6 @@ class PlayerViewModel(
     } else {
       _trackManager.setPrimaryVideoDuration(null)
       _preciseDuration.value = 0f
-    }
-    if (!_isMirrored.value && !_isVerticalFlipped.value) {
-      videoFlipFilterManager.reset()
     }
   }
 
@@ -1150,7 +1059,7 @@ class PlayerViewModel(
   }
 
   fun seekTo(position: Int) {
-    _playbackManager.seekTo(viewModelScope, position, abLoopA.value, abLoopB.value)
+    _playbackManager.seekTo(viewModelScope, position)
   }
 
   /**
@@ -1163,7 +1072,7 @@ class PlayerViewModel(
    */
   fun seekToStop(positionSeconds: Double, expectedStop: ChapterSheetItem? = null) {
     if (expectedStop != null) armOptimisticStop(expectedStop)
-    _playbackManager.seekToExact(viewModelScope, positionSeconds, abLoopA.value, abLoopB.value)
+    _playbackManager.seekToExact(viewModelScope, positionSeconds)
   }
 
   /**
@@ -1500,7 +1409,6 @@ class PlayerViewModel(
     when (property.substringAfterLast("/")) {
       "show_text" -> playerUpdate.value = PlayerUpdates.ShowText(data)
       "toggle_ui" -> handleToggleUI(data)
-      "show_panel" -> handleShowPanel(data)
       "seek_to_with_text" -> {
         val (seekValue, text) = data.split("|", limit = 2)
         seekToWithText(seekValue.toInt(), text)
@@ -1525,24 +1433,6 @@ class PlayerViewModel(
         sheetShown.value = Sheets.None
         panelShown.value = Panels.None
         hideControls()
-      }
-    }
-  }
-
-  private fun handleShowPanel(data: String) {
-    when (data) {
-      "frame_navigation" -> {
-        sheetShown.value = Sheets.FrameNavigation
-      }
-      else -> {
-        panelShown.value =
-          when (data) {
-            "subtitle_settings" -> Panels.SubtitleSettings
-            "subtitle_delay" -> Panels.SubtitleDelay
-            "audio_delay" -> Panels.AudioDelay
-            "video_filters" -> Panels.VideoFilters
-            else -> Panels.None
-          }
       }
     }
   }
@@ -1662,73 +1552,6 @@ class PlayerViewModel(
     setVideoScaleX(1f)
     setVideoScaleY(1f)
   }
-
-  // ==================== Frame Navigation ====================
-
-  fun updateFrameInfo() {
-    _currentFrame.value = MPVLib.getPropertyInt("estimated-frame-number") ?: 0
-
-    val durationValue = MPVLib.getPropertyDouble("duration") ?: 0.0
-    val fps =
-      MPVLib.getPropertyDouble("container-fps")
-        ?: MPVLib.getPropertyDouble("estimated-vf-fps")
-        ?: 0.0
-
-    _totalFrames.value =
-      if (durationValue > 0 && fps > 0) {
-        (durationValue * fps).toInt()
-      } else {
-        0
-      }
-  }
-
-  fun toggleFrameNavigationExpanded() {
-    val wasExpanded = _isFrameNavigationExpanded.value
-    _isFrameNavigationExpanded.update { !it }
-    // Update frame info and pause when expanding (going from false to true)
-    if (!wasExpanded) {
-      // Pause the video if it's playing
-      if (paused != true) {
-        pauseUnpause()
-      }
-      updateFrameInfo()
-      showFrameInfoOverlay()
-    }
-  }
-
-  private fun showFrameInfoOverlay() {
-    playerUpdate.value = PlayerUpdates.FrameInfo(_currentFrame.value, _totalFrames.value)
-  }
-
-  fun frameStepForward() {
-    _playbackManager.frameStepForward(
-      scope = viewModelScope,
-      paused = paused,
-      onPauseUnpause = { pauseUnpause() },
-      onFrameStepped = {
-        updateFrameInfo()
-        viewModelScope.launch(Dispatchers.Main) {
-          showFrameInfoOverlay()
-        }
-      }
-    )
-  }
-
-  fun frameStepBackward() {
-    _playbackManager.frameStepBackward(
-      scope = viewModelScope,
-      paused = paused,
-      onPauseUnpause = { pauseUnpause() },
-      onFrameStepped = {
-        updateFrameInfo()
-        viewModelScope.launch(Dispatchers.Main) {
-          showFrameInfoOverlay()
-        }
-      }
-    )
-  }
-
-  fun takeSnapshot(context: Context) = _snapshotManager.takeSnapshot(context, viewModelScope)
 
   // ==================== Playlist Management ====================
 
@@ -2159,95 +1982,6 @@ class PlayerViewModel(
   fun shouldRepeatPlaylist(): Boolean =
     _playlistManager.shouldRepeatPlaylist(_repeatMode.value)
 
-  // ==================== A-B Loop ====================
-
-  fun toggleABLoopExpanded() {
-    _isABLoopExpanded.update { !it }
-  }
-
-  fun setLoopA() = _playlistManager.setLoopA()
-
-  fun setLoopB() = _playlistManager.setLoopB()
-
-  fun clearABLoop() = _playlistManager.clearABLoop()
-
-  fun cutABLoopClip(context: Context, mode: `is`.xyz.mpv.FastClipper.ClipMode = `is`.xyz.mpv.FastClipper.ClipMode.FAST_COPY) {
-    val a = abLoopA.value
-    val b = abLoopB.value
-    if (a == null || b == null) {
-      Toast.makeText(context, context.getString(R.string.ab_loop_set_both_points), Toast.LENGTH_SHORT).show()
-      return
-    }
-
-    val startMs = (minOf(a, b) * 1000).toLong()
-    val endMs = (maxOf(a, b) * 1000).toLong()
-
-    if (endMs <= startMs) {
-      Toast.makeText(context, context.getString(R.string.ab_loop_set_both_points), Toast.LENGTH_SHORT).show()
-      return
-    }
-
-    val path = runCatching { MPVLib.getPropertyString("path") }.getOrNull()
-    if (path.isNullOrBlank()) {
-      Toast.makeText(context, "No active video source found", Toast.LENGTH_SHORT).show()
-      return
-    }
-
-    Toast.makeText(context, context.getString(R.string.ab_loop_exporting_clip), Toast.LENGTH_SHORT).show()
-
-    viewModelScope.launch {
-      val outputFile = xyz.mpv.rex.utils.media.VideoClipper.getOutputClipFile(path, startMs, endMs, mode)
-      val result = xyz.mpv.rex.utils.media.VideoClipper.cutClip(context, path, outputFile, startMs, endMs, mode)
-
-      withContext(Dispatchers.Main) {
-        if (result.isSuccess) {
-          val savedFile = result.getOrNull() ?: outputFile
-          Toast.makeText(
-            context,
-            context.getString(R.string.ab_loop_clip_saved, savedFile.name),
-            Toast.LENGTH_LONG
-          ).show()
-        } else {
-          Toast.makeText(
-            context,
-            context.getString(R.string.ab_loop_clip_error, result.exceptionOrNull()?.localizedMessage ?: "Unknown error"),
-            Toast.LENGTH_LONG
-          ).show()
-        }
-      }
-    }
-  }
-
-  fun formatTimestamp(seconds: Double): String {
-    val totalSec = seconds.toInt()
-    val h = totalSec / 3600
-    val m = (totalSec % 3600) / 60
-    val s = totalSec % 60
-    return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%02d:%02d", m, s)
-  }
-
-  // ==================== Mirroring ====================
-
-  fun toggleMirroring() {
-    val newMirrorState = !_isMirrored.value
-    _isMirrored.value = newMirrorState
-
-    updateVideoFlipFilters()
-    playerUpdate.value = PlayerUpdates.ShowText(if (newMirrorState) "H-Flip On" else "H-Flip Off")
-  }
-
-  fun toggleVerticalFlip() {
-    val newState = !_isVerticalFlipped.value
-    _isVerticalFlipped.value = newState
-
-    updateVideoFlipFilters()
-    playerUpdate.value = PlayerUpdates.ShowText(if (newState) "V-Flip On" else "V-Flip Off")
-  }
-
-  private fun updateVideoFlipFilters() {
-    videoFlipFilterManager.updateFilters(_isMirrored.value, _isVerticalFlipped.value)
-  }
-
   // ==================== Video Aspect Helper ====================
 
   fun getVideoOutAspect(): Double? {
@@ -2283,13 +2017,11 @@ class PlayerViewModel(
 
   // ==================== Ambient Mode Integration ====================
 
-  fun toggleAmbientMode() = ambientController.toggleAmbientMode()
 
   fun onOrientationChanged(isPortrait: Boolean) {}
 
   fun resetAmbientMode() {}
 
-  fun restartAmbientIfActive() {}
 
   fun updateAmbientStretch() {}
 
@@ -2307,8 +2039,6 @@ class PlayerViewModel(
     _bookmarkManager.cancel()
     optimisticStopJob?.cancel()
     pendingStop.value = null
-    ambientController.cleanup()
-    videoFlipFilterManager.reset()
   }
 }
 

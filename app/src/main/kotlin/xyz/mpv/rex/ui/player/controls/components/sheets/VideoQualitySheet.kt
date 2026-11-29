@@ -88,8 +88,8 @@ fun VideoQualitySheet(
       item {
         QualityCard(
           label = stringResource(R.string.video_quality_auto),
-          subtitle = "Default / Extractor Choice",
-          badge = "AUTO",
+          subtitle = "使用来源的默认画质",
+          badge = "",
           isSelected = isAutoSelected,
           onClick = {
             onSelectQuality(null)
@@ -113,12 +113,12 @@ fun VideoQualitySheet(
             else append("${quality.bitrate / 1000} Kbps")
           }
           if (quality.isAudioOnly) {
-            append("Audio Stream")
+            append("仅音频")
           }
         }
 
         val badge = when {
-          quality.isAudioOnly -> "AUDIO"
+          quality.isAudioOnly -> "音频"
           quality.height >= 2160 -> "4K"
           quality.height >= 1440 -> "2K"
           quality.height >= 1080 -> "FHD"
@@ -212,7 +212,7 @@ fun QualityCard(
       RadioButton(
         selected = isSelected,
         onClick = onClick,
-      )
+          )
       Column(modifier = Modifier.weight(1f)) {
         Text(
           text = label,

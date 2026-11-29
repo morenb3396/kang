@@ -1,5 +1,9 @@
 package xyz.mpv.rex.ui.preferences
 
+import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.LocalKangGlassMode
+import xyz.mpv.rex.ui.theme.kangGlass
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -36,13 +40,16 @@ fun PreferenceCard(
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val shape = groupedItemShape(position)
+  val glass = LocalKangGlassMode.current != KangGlassMode.Off
+  val base = color ?: MaterialTheme.colorScheme.surfaceContainerHigh
+  val background = if (glass) Modifier.kangGlass(shape, base) else Modifier.clip(shape)
   Surface(
     modifier = modifier
       .fillMaxWidth()
       .padding(horizontal = 16.dp)
-      .clip(shape),
+      .then(background),
     shape = shape,
-    color = color ?: MaterialTheme.colorScheme.surfaceContainerHigh,
+    color = if (glass) Color.Transparent else base,
     contentColor = MaterialTheme.colorScheme.onSurface,
     tonalElevation = tonalElevation,
     shadowElevation = 0.dp,
@@ -69,6 +76,9 @@ fun GroupedPreferenceCard(
   content: @Composable () -> Unit,
 ) {
   val shape = groupedItemShape(position)
+  val glass = LocalKangGlassMode.current != KangGlassMode.Off
+  val base = color ?: MaterialTheme.colorScheme.surfaceContainerHigh
+  val background = if (glass) Modifier.kangGlass(shape, base) else Modifier.clip(shape)
   val highlightModifier = if (highlightKey != null) {
     Modifier.preferenceHighlight(highlightKey, shape)
   } else {
@@ -79,9 +89,9 @@ fun GroupedPreferenceCard(
       .fillMaxWidth()
       .padding(horizontal = 16.dp)
       .then(highlightModifier)
-      .clip(shape),
+      .then(background),
     shape = shape,
-    color = color ?: MaterialTheme.colorScheme.surfaceContainerHigh,
+    color = if (glass) Color.Transparent else base,
     contentColor = MaterialTheme.colorScheme.onSurface,
     tonalElevation = tonalElevation,
     shadowElevation = 0.dp,

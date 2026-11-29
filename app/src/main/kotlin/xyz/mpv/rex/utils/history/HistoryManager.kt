@@ -63,10 +63,6 @@ class HistoryManager(
 
                 mediaPlayCountRepository?.incrementPlayCount(filePath)
 
-                if (!advancedPreferences.enableRecentlyPlayed.get()) {
-                    return@launch
-                }
-
                 val videoTitle = MPVLib.getPropertyString("media-title")?.takeIf { it != fileName }
                 val duration = (MPVLib.getPropertyDouble("duration") ?: 0.0).times(1000).toLong()
                 val fileSize = getMPVFileSize()
@@ -119,7 +115,6 @@ class HistoryManager(
         artist: String = "",
         album: String = ""
     ) {
-        if (!advancedPreferences.enableRecentlyPlayed.get()) return
         val isExternalOrShare = launchSource == "share" || launchSource == "open_file" || launchSource == "external"
         if (isExternalOrShare && advancedPreferences.excludeExternalPlaybackFromHistory.get()) return
         if (shouldSkipHistory(filePath)) return

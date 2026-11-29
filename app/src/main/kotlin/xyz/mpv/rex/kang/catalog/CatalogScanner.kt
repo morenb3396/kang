@@ -111,8 +111,8 @@ class CatalogScanner(
 
 object MediaKinds {
   private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif")
-  private val videoExtensions = setOf("mp4", "mkv", "avi", "mov", "m4v", "webm", "ts", "m2ts", "flv", "wmv", "rmvb", "3gp")
   fun isImage(name: String) = name.substringAfterLast('.', "").lowercase() in imageExtensions
-  fun isVideo(name: String) = name.substringAfterLast('.', "").lowercase() in videoExtensions
+  fun isVideo(name: String) =
+    name.substringAfterLast('.', "").lowercase() in xyz.mpv.rex.utils.storage.FileTypeUtils.VIDEO_EXTENSIONS
 }
 

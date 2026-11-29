@@ -33,6 +33,12 @@ enum class SmbAuthMode {
   GUEST,
 }
 
+val NetworkConnection.smbShareName: String
+  get() = path.replace('\\', '/').trim('/').substringBefore('/')
+
+val NetworkConnection.smbInitialPath: String
+  get() = path.replace('\\', '/').trim('/').substringAfter('/', "")
+
 /**
  * Supported network protocols
  */

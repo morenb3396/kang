@@ -41,11 +41,7 @@ class PlaylistManager {
     private val _shuffleEnabled = MutableStateFlow(false)
     val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
-    private val _abLoopA = MutableStateFlow<Double?>(null)
-    val abLoopA: StateFlow<Double?> = _abLoopA.asStateFlow()
 
-    private val _abLoopB = MutableStateFlow<Double?>(null)
-    val abLoopB: StateFlow<Double?> = _abLoopB.asStateFlow()
 
     private var _playlistId: Int? = null
     val playlistId: Int? get() = _playlistId
@@ -287,35 +283,6 @@ class PlaylistManager {
         // Put current index at the beginning
         _shuffledIndices.value = listOf(currentIdx) + indices
         _shuffledPosition.value = 0
-    }
-
-    fun setLoopA() {
-        if (_abLoopA.value != null) {
-            _abLoopA.value = null
-            MPVLib.setPropertyString("ab-loop-a", "no")
-            return
-        }
-        val currentPos = MPVLib.getPropertyDouble("time-pos") ?: return
-        _abLoopA.value = currentPos
-        MPVLib.setPropertyDouble("ab-loop-a", currentPos)
-    }
-
-    fun setLoopB() {
-        if (_abLoopB.value != null) {
-            _abLoopB.value = null
-            MPVLib.setPropertyString("ab-loop-b", "no")
-            return
-        }
-        val currentPos = MPVLib.getPropertyDouble("time-pos") ?: return
-        _abLoopB.value = currentPos
-        MPVLib.setPropertyDouble("ab-loop-b", currentPos)
-    }
-
-    fun clearABLoop() {
-        _abLoopA.value = null
-        _abLoopB.value = null
-        MPVLib.setPropertyString("ab-loop-a", "no")
-        MPVLib.setPropertyString("ab-loop-b", "no")
     }
 
     fun cycleRepeatMode(current: RepeatMode): RepeatMode {

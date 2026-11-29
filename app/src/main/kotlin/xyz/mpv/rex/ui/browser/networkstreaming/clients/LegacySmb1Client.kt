@@ -7,6 +7,7 @@ import jcifs.context.BaseContext
 import jcifs.smb.NtlmPasswordAuthenticator
 import jcifs.smb.SmbFile
 import xyz.mpv.rex.domain.network.NetworkConnection
+import xyz.mpv.rex.domain.network.smbShareName
 import xyz.mpv.rex.domain.network.NetworkFile
 import java.io.InputStream
 import java.net.URLEncoder
@@ -17,7 +18,7 @@ import java.util.Properties
 class LegacySmb1Client(connection: NetworkConnection) : BaseNetworkClient(connection) {
   private var context: CIFSContext? = null
   private var connected = false
-  private val share = connection.path.trim('/')
+  private val share = connection.smbShareName
 
   override suspend fun performConnect() {
     require(connection.allowSmb1) { "SMB1 必须由用户显式开启" }
@@ -61,10 +62,11 @@ class LegacySmb1Client(connection: NetworkConnection) : BaseNetworkClient(connec
     SmbFile(url(path, isDirectory = false), requireNotNull(context)).use { it.length() }
 
   private fun url(path: String, isDirectory: Boolean): String {
-    val safePath = path.trim('/').split('/').filter(String::isNotBlank).joinToString("/") {
+    val safePath = (listOf(share) + path.trim('/').split('/').filter(String::isNotEmpty)).joinToString("/") {
       URLEncoder.encode(it, StandardCharsets.UTF_8.name()).replace("+", "%20")
     }
-    val base = "smb://${connection.host}:${connection.port}/$share/$safePath".trimEnd('/')
+    val host = connection.host.let { if (':' in it && !it.startsWith('[')) "[$it]" else it }
+    val base = "smb://$host:${connection.port}/$safePath"
     return if (isDirectory) "$base/" else base
   }
 }

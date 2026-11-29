@@ -184,7 +184,11 @@ data class ControlLayoutEditorScreen(
           },
           actions = {
             IconButton(onClick = { showResetDialog = true }) {
-              Icon(Icons.Outlined.Restore, contentDescription = stringResource(R.string.control_layout_reset_to_default))
+              Icon(
+                Icons.Outlined.Restore,
+                contentDescription = stringResource(R.string.control_layout_reset_to_default),
+                tint = MaterialTheme.colorScheme.primary,
+              )
             }
           },
         )

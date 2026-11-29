@@ -60,7 +60,7 @@ class RecentlyPlayedViewModel(application: Application) :
     viewModelScope.launch {
       _isLoading.value = true
       try {
-        val entities = recentlyPlayedRepository.getRecentlyPlayed(limit = 50)
+        val entities = recentlyPlayedRepository.getRecentlyPlayed(limit = Int.MAX_VALUE)
         val playbackStates = playbackStateRepository.getAllPlaybackStates()
         val playbackIndex = PlaybackStateIndex.of(playbackStates)
         
@@ -84,47 +84,50 @@ class RecentlyPlayedViewModel(application: Application) :
               return@mapNotNull null
             }
 
-            var video = createVideoFromEntity(entity, autoRemoveDeleted)
-            if (video != null) {
-              // Map saved orientation and progress info if available
-              val state = playbackIndex.forVideoPathOrName(video.path, video.displayName)
+            var video = entity.toVideo()
+            // Map saved orientation and progress info if available
+            val smb = xyz.mpv.rex.domain.network.SmbMediaReference.fromUri(video.uri)
+            val state = if (smb != null) {
+              playbackIndex.forKey(xyz.mpv.rex.domain.network.SmbMediaReference.mediaIdentifier(smb.connectionId, smb.path))
+            } else {
+              playbackIndex.forVideoPathOrName(video.path, video.displayName)
+            }
+
+            var progress: Float? = null
+            var isWatched = false
+
+            if (state != null) {
+              if (state.savedOrientation != null) {
+                video = video.copy(savedOrientation = state.savedOrientation)
+              }
               
-              var progress: Float? = null
-              var isWatched = false
+              if (state.hasBeenWatched) {
+                isWatched = true
+              }
               
-              if (state != null) {
-                if (state.savedOrientation != null) {
-                  video = video.copy(savedOrientation = state.savedOrientation)
-                }
+              if (video.duration > 0) {
+                val durationSeconds = video.duration / 1000
+                val watched = durationSeconds - state.timeRemaining.toLong()
+                val progressValue = if (durationSeconds > 0) {
+                  (watched.toFloat() / durationSeconds.toFloat()).coerceIn(0f, 1f)
+                } else 0f
                 
-                if (state.hasBeenWatched) {
+                if (state.timeRemaining > 0 && progressValue >= (watchedThreshold / 100f)) {
                   isWatched = true
                 }
                 
-                if (video.duration > 0) {
-                  val durationSeconds = video.duration / 1000
-                  val watched = durationSeconds - state.timeRemaining.toLong()
-                  val progressValue = if (durationSeconds > 0) {
-                    (watched.toFloat() / durationSeconds.toFloat()).coerceIn(0f, 1f)
-                  } else 0f
-                  
-                  if (state.timeRemaining > 0 && progressValue >= (watchedThreshold / 100f)) {
-                    isWatched = true
-                  }
-                  
-                  if (progressValue >= 0.01f && !isWatched) {
-                    progress = progressValue
-                  }
+                if (progressValue >= 0.01f && !isWatched) {
+                  progress = progressValue
                 }
               }
-              
-              RecentlyPlayedItem.VideoItem(
-                video = video,
-                timestamp = entity.timestamp,
-                progress = progress,
-                isWatched = isWatched
-              )
-            } else null
+            }
+
+            RecentlyPlayedItem.VideoItem(
+              video = video,
+              timestamp = entity.timestamp,
+              progress = progress,
+              isWatched = isWatched
+            )
           } catch (e: Exception) { null }
         }
         
@@ -176,64 +179,6 @@ class RecentlyPlayedViewModel(application: Application) :
   override fun refresh(silent: Boolean) {
     loadData()
   }
-
-  private fun createVideoFromEntity(entity: RecentlyPlayedEntity?, autoRemoveDeleted: Boolean = true): Video? {
-    if (entity == null) return null
-    val filePath = entity.filePath
-    if (autoRemoveDeleted &&
-        !xyz.mpv.rex.utils.history.RecentlyPlayedOps.isNonFileUri(filePath) && 
-        !xyz.mpv.rex.utils.history.RecentlyPlayedOps.fileExists(filePath)) {
-      return null
-    }
-    val file = File(filePath)
-    
-    val videoTitle = if (entity.videoTitle?.isNotBlank() == true) entity.videoTitle else file.nameWithoutExtension
-    val displayName = if (entity.fileName.isNotBlank()) entity.fileName else file.name
-    
-    val duration = if (entity.duration > 0) entity.duration else 0L
-    val size = if (entity.fileSize > 0) entity.fileSize else file.length()
-    val dateModified = file.lastModified() / 1000
-    val dateAdded = dateModified
-    val bucketId = file.parent ?: ""
-    val bucketDisplayName = File(bucketId).name
-
-    // Reliable isAudio check: video extensions and video dimensions are never audio
-    val isAudio = when {
-      xyz.mpv.rex.utils.storage.FileTypeUtils.isAudioFile(file) -> true
-      xyz.mpv.rex.utils.storage.FileTypeUtils.isVideoFile(file) -> false
-      entity.width > 0 && entity.height > 0 -> false
-      else -> entity.isAudio
-    }
-
-    return Video(
-      id = filePath.hashCode().toLong(),
-      title = videoTitle,
-      displayName = displayName,
-      path = filePath,
-      uri = if (filePath.startsWith("/") || filePath.startsWith("file://")) {
-        val path = if (filePath.startsWith("file://")) filePath.removePrefix("file://") else filePath
-        Uri.fromFile(File(path))
-      } else {
-        Uri.parse(filePath)
-      },
-      duration = duration,
-      durationFormatted = MediaFormatter.formatDuration(duration),
-      size = size,
-      sizeFormatted = MediaFormatter.formatFileSize(size),
-      dateModified = dateModified,
-      dateAdded = dateAdded,
-      mimeType = if (isAudio) "audio/*" else "video/*",
-      bucketId = bucketId,
-      bucketDisplayName = bucketDisplayName,
-      width = if (isAudio) 0 else entity.width,
-      height = if (isAudio) 0 else entity.height,
-      fps = 0f, 
-      resolution = if (isAudio) "" else MediaFormatter.formatResolution(entity.width, entity.height),
-      isAudio = isAudio,
-      artist = entity.artist,
-      album = entity.album,
-    )
-    }
 
   suspend fun deleteRecentItems(
     itemsToDelete: List<RecentlyPlayedItem>,
@@ -292,4 +237,61 @@ class RecentlyPlayedViewModel(application: Application) :
       }
     }
   }
+}
+
+internal fun RecentlyPlayedEntity.toVideo(): Video {
+  val entity = this
+  val filePath = entity.filePath
+  val file = File(filePath)
+
+  val videoTitle = if (entity.videoTitle?.isNotBlank() == true) entity.videoTitle else file.nameWithoutExtension
+  val displayName = if (entity.fileName.isNotBlank()) entity.fileName else file.name
+
+  val duration = if (entity.duration > 0) entity.duration else 0L
+  val size = if (entity.fileSize > 0) entity.fileSize else file.length()
+  val dateModified = file.lastModified() / 1000
+  val dateAdded = dateModified
+  val bucketId = file.parent ?: ""
+  val bucketDisplayName = File(bucketId).name
+
+  // Reliable isAudio check: video extensions and video dimensions are never audio
+  val isAudio = when {
+    xyz.mpv.rex.utils.storage.FileTypeUtils.isAudioFile(file) -> true
+    xyz.mpv.rex.utils.storage.FileTypeUtils.isVideoFile(file) -> false
+    entity.width > 0 && entity.height > 0 -> false
+    else -> entity.isAudio
+  }
+
+  return Video(
+    id = filePath.hashCode().toLong(),
+    title = videoTitle,
+    displayName = displayName,
+    path = filePath,
+    uri = if (filePath.startsWith("/") || filePath.startsWith("file://")) {
+      val path = if (filePath.startsWith("file://")) filePath.removePrefix("file://") else filePath
+      Uri.fromFile(File(path))
+    } else {
+      Uri.parse(filePath)
+    },
+    duration = duration,
+    durationFormatted = MediaFormatter.formatDuration(duration),
+    size = size,
+    sizeFormatted = MediaFormatter.formatFileSize(size),
+    dateModified = dateModified,
+    dateAdded = dateAdded,
+    mimeType = when {
+      entity.launchSource == "smb_image" -> "image/*"
+      isAudio -> "audio/*"
+      else -> "video/*"
+    },
+    bucketId = bucketId,
+    bucketDisplayName = bucketDisplayName,
+    width = if (isAudio) 0 else entity.width,
+    height = if (isAudio) 0 else entity.height,
+    fps = 0f,
+    resolution = if (isAudio) "" else MediaFormatter.formatResolution(entity.width, entity.height),
+    isAudio = isAudio,
+    artist = entity.artist,
+    album = entity.album,
+  )
 }

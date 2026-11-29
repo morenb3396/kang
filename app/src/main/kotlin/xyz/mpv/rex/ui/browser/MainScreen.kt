@@ -1,6 +1,7 @@
 package xyz.mpv.rex.ui.browser
 
 import android.annotation.SuppressLint
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -12,27 +13,23 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -47,37 +44,30 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import xyz.mpv.rex.R
-import xyz.mpv.rex.preferences.AppearancePreferences
-import xyz.mpv.rex.preferences.BrowserPreferences
-import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.presentation.Screen
-import xyz.mpv.rex.ui.browser.dialogs.CommunityLinksDialog
-import xyz.mpv.rex.ui.browser.folderlist.FolderListScreen
 import xyz.mpv.rex.ui.browser.networkstreaming.NetworkStreamingScreen
-import xyz.mpv.rex.ui.browser.playlist.PlaylistScreen
 import xyz.mpv.rex.ui.browser.recentlyplayed.RecentlyPlayedScreen
-import xyz.mpv.rex.ui.browser.shorts.ShortsScreen
-import xyz.mpv.rex.ui.browser.you.YouScreen
 import xyz.mpv.rex.ui.browser.selection.SelectionManager
 import xyz.mpv.rex.kang.ui.KangCatalogScreen
 import xyz.mpv.rex.kang.ui.KangSettingsScreen
-import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayer
+import xyz.mpv.rex.kang.ui.KangShortsScreen
 import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerDefaults
 import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerStateManager
-import androidx.compose.foundation.layout.Column
+import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.LocalKangGlassMode
+import xyz.mpv.rex.ui.theme.kangAmbientBackground
+import xyz.mpv.rex.ui.theme.kangGlass
+import xyz.mpv.rex.ui.theme.recordKangBackdrop
+import xyz.mpv.rex.ui.theme.rememberKangBackdrop
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -101,6 +91,8 @@ object MainScreen : Screen {
   fun requestTab(tab: Int) {
     _tabRequest.tryEmit(tab)
   }
+
+  fun requestSettings() = requestTab(3)
   
   fun requestPreviousTab() {
     _tabRequest.tryEmit(persistentPreviousTab)
@@ -176,33 +168,10 @@ object MainScreen : Screen {
       mutableIntStateOf(persistentPreviousTab)
     }
 
-    val context = LocalContext.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val browserPreferences = koinInject<BrowserPreferences>()
-    val appearancePreferences = koinInject<AppearancePreferences>()
     val miniPlayerStateManager = koinInject<MiniPlayerStateManager>()
     val miniPlayerState by miniPlayerStateManager.state.collectAsState()
-    val isShortsEnabled by browserPreferences.enableShorts.collectAsState()
-    val enableTabYou by browserPreferences.enableTabYou.collectAsState()
-    val enableTabRecents by browserPreferences.enableTabRecents.collectAsState()
-    val enableTabPlaylists by browserPreferences.enableTabPlaylists.collectAsState()
-    val enableTabNetwork by browserPreferences.enableTabNetwork.collectAsState()
-    val bottomNavOrder by browserPreferences.bottomNavOrder.collectAsState()
-    val customProfileImagePath by appearancePreferences.customProfileImagePath.collectAsState()
-
-    val customAvatarBitmap = remember(customProfileImagePath) {
-      if (customProfileImagePath.isNotBlank()) {
-        val file = java.io.File(customProfileImagePath)
-        if (file.exists()) {
-          try {
-            android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
-          } catch (e: Exception) {
-            null
-          }
-        } else null
-      } else null
-    }
 
     val visibleTabs = remember {
       listOf(
@@ -210,6 +179,7 @@ object MainScreen : Screen {
         VisibleTab("history", "历史", Icons.Filled.History) { RecentlyPlayedScreen.Content() },
         VisibleTab("favorites", "收藏", Icons.Filled.Favorite) { KangCatalogScreen() },
         VisibleTab("settings", "设置", Icons.Filled.Settings) { KangSettingsScreen() },
+        VisibleTab("shorts", "shorts", Icons.Outlined.VideoLibrary) { KangShortsScreen() },
       )
     }
 
@@ -233,10 +203,11 @@ object MainScreen : Screen {
     }
 
     // Shared state (across the app) collected reactively via StateFlow
-    val isInSelectionMode by _isInSelectionModeShared.collectAsState()
     val hideNavigationBar by _shouldHideNavigationBar.collectAsState()
-    val rawSelectionManager by _sharedVideoSelectionManager.collectAsState()
-    val videoSelectionManager = rawSelectionManager as? SelectionManager<*, *>
+    val glassEnabled = LocalKangGlassMode.current != KangGlassMode.Off
+    val navigationBackdrop = rememberKangBackdrop()
+    // The native video surface already has its own presentation path.
+    val frostNavigation = glassEnabled && !hideNavigationBar && selectedTab != shortsIdx && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     // Update persistent state whenever tab changes
     LaunchedEffect(selectedTab) {
@@ -255,67 +226,14 @@ object MainScreen : Screen {
       }
     }
 
-    // Community Hub auto-popup: Phase 1 (initial 1 min test threshold) / Phase 2 (15 days after "Already joined")
-    val isCommunityPromptPermanentlyDismissed by appearancePreferences.communityPromptDismissedPermanently.collectAsState()
-    val firstOpenTimestamp by appearancePreferences.communityFirstAppOpenTimestamp.collectAsState()
-    val alreadyJoinedTimestamp by appearancePreferences.communityAlreadyJoinedTimestamp.collectAsState()
-    var showCommunityAutoPopup by remember { mutableStateOf(false) }
-    var isFollowupPrompt by remember { mutableStateOf(false) }
-    var hasDismissedThisSession by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-      if (firstOpenTimestamp == 0L) {
-        appearancePreferences.communityFirstAppOpenTimestamp.set(System.currentTimeMillis())
-      }
-    }
-
-    val isHomeTabActive = selectedTab in visibleTabs.indices && visibleTabs[selectedTab].id == "home"
-
-    LaunchedEffect(
-      isHomeTabActive,
-      isCommunityPromptPermanentlyDismissed,
-      hasDismissedThisSession,
-      firstOpenTimestamp,
-      alreadyJoinedTimestamp
-    ) {
-      if (isHomeTabActive && !isCommunityPromptPermanentlyDismissed && !hasDismissedThisSession) {
-        val (remainingDelay, isFollowup) = if (alreadyJoinedTimestamp > 0L) {
-          // Phase 2: User clicked "Already joined" in the past -> wait 10 days before follow-up
-          val followupCooldownMs = 10L * 24 * 60 * 60 * 1000L // 10 days
-          val elapsed = System.currentTimeMillis() - alreadyJoinedTimestamp
-          val remaining = (followupCooldownMs - elapsed).coerceAtLeast(0L)
-          remaining to true
-        } else {
-          // Phase 1: User hasn't clicked "Already joined" yet -> wait initial threshold (20 minutes)
-          val initialDelayMs = 20 * 60 * 1000L // 20 minutes
-          val currentFirstOpen = if (firstOpenTimestamp == 0L) System.currentTimeMillis() else firstOpenTimestamp
-          val elapsed = System.currentTimeMillis() - currentFirstOpen
-          val remaining = (initialDelayMs - elapsed).coerceAtLeast(0L)
-          remaining to false
-        }
-
-        if (remainingDelay > 0L) {
-          kotlinx.coroutines.delay(remainingDelay)
-        }
-
-        if (isHomeTabActive && !isCommunityPromptPermanentlyDismissed && !hasDismissedThisSession) {
-          isFollowupPrompt = isFollowup
-          showCommunityAutoPopup = true
-        }
-      }
-    }
-
     // Scaffold with bottom navigation bar
     Scaffold(
       modifier = Modifier.fillMaxSize(),
+      containerColor = Color.Transparent,
       bottomBar = {
         // Animated bottom navigation bar with slide animations
-        // Also hide if Shorts tab is active (index 1 when enabled, index -1 when disabled)
-        val shortsIdx = visibleTabs.indexOfFirst { it.id == "shorts" }
-        val isShortsTabActive = isShortsEnabled && shortsIdx != -1 && selectedTab == shortsIdx
-        
         AnimatedVisibility(
-            visible = !hideNavigationBar && !isShortsTabActive && visibleTabs.size > 1,
+            visible = !hideNavigationBar,
             enter = slideInVertically(
               animationSpec = tween(durationMillis = 300),
               initialOffsetY = { fullHeight -> fullHeight }
@@ -326,72 +244,55 @@ object MainScreen : Screen {
             )
           ) {
             val navBarBottomInset = NavigationBarDefaults.windowInsets.asPaddingValues().calculateBottomPadding()
-            NavigationBar(
-              modifier = Modifier.height(64.dp + navBarBottomInset),
-              containerColor = if (isShortsTabActive) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
-              contentColor = if (isShortsTabActive) Color.White else MaterialTheme.colorScheme.onSurface,
-            ) {
-              val itemColors = if (isShortsTabActive) {
-                NavigationBarItemDefaults.colors(
-                  selectedIconColor = Color.White,
-                  selectedTextColor = Color.White,
-                  unselectedIconColor = Color.White.copy(alpha = 0.7f),
-                  unselectedTextColor = Color.White.copy(alpha = 0.7f),
-                  indicatorColor = Color.White.copy(alpha = 0.2f),
+            val barFrame = if (glassEnabled) {
+              Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+            } else Modifier
+            Box(Modifier.fillMaxWidth().then(barFrame), contentAlignment = Alignment.Center) {
+              val barModifier = if (glassEnabled) {
+                Modifier.widthIn(max = 620.dp).height(64.dp).kangGlass(
+                  shape = RoundedCornerShape(28.dp),
+                  backdrop = navigationBackdrop.takeIf { frostNavigation },
                 )
-              } else {
-                NavigationBarItemDefaults.colors(
+              } else Modifier.height(64.dp + navBarBottomInset)
+              NavigationBar(
+                modifier = barModifier,
+                windowInsets = if (glassEnabled) WindowInsets(0, 0, 0, 0) else NavigationBarDefaults.windowInsets,
+                containerColor = if (glassEnabled) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 0.dp,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+              ) {
+                val itemColors = NavigationBarItemDefaults.colors(
                   selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
                   selectedTextColor = MaterialTheme.colorScheme.onSurface,
                   indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
                   unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                   unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-              }
 
-              visibleTabs.forEachIndexed { index, tab ->
-                val isYouTabWithCustomAvatar = tab.id == "you" && customAvatarBitmap != null
-                NavigationBarItem(
-                  modifier = Modifier.offset(y = 2.dp),
-                  icon = {
-                    if (isYouTabWithCustomAvatar) {
-                      Image(
-                        bitmap = customAvatarBitmap!!,
-                        contentDescription = tab.label,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                          .size(24.dp)
-                          .clip(CircleShape)
-                          .border(
-                            width = if (selectedTab == index) 1.5.dp else 1.dp,
-                            color = if (selectedTab == index) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            shape = CircleShape,
-                          ),
-                      )
-                    } else {
-                      Icon(tab.icon, contentDescription = tab.label)
-                    }
-                  },
-                  label = { Text(tab.label) },
-                  selected = selectedTab == index,
-                  onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (selectedTab == index) {
-                      _scrollToTopRequest.tryEmit(tab.id)
-                    } else {
-                      selectedTab = index
-                    }
-                  },
-                  colors = itemColors,
-                )
+                visibleTabs.forEachIndexed { index, tab ->
+                  NavigationBarItem(
+                    modifier = Modifier.offset(y = 2.dp),
+                    icon = { Icon(tab.icon, contentDescription = null) },
+                    label = { Text(tab.label) },
+                    selected = selectedTab == index,
+                    onClick = {
+                      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                      if (selectedTab == index) {
+                        _scrollToTopRequest.tryEmit(tab.id)
+                      } else {
+                        selectedTab = index
+                      }
+                    },
+                    colors = itemColors,
+                  )
+                }
               }
             }
           }
         }
     ) { _ ->
-      Box(modifier = Modifier.fillMaxSize()) {
-        val fabBottomPadding = 64.dp
-
+      val recordBackdrop = if (frostNavigation) Modifier.recordKangBackdrop(navigationBackdrop) else Modifier
+      Box(modifier = Modifier.fillMaxSize().then(recordBackdrop).kangAmbientBackground()) {
         AnimatedContent(
           targetState = selectedTab,
           transitionSpec = {
@@ -450,36 +351,23 @@ object MainScreen : Screen {
           },
           label = "tab_animation"
         ) { targetTab ->
-          val shortsIdx = visibleTabs.indexOfFirst { it.id == "shorts" }
-          val isShortsTabActive = isShortsEnabled && shortsIdx != -1 && selectedTab == shortsIdx
-          val isNavBarVisible = !hideNavigationBar && !isShortsTabActive && visibleTabs.size > 1
+          val isNavBarVisible = !hideNavigationBar
           
-          val navBarHeight = if (isNavBarVisible) 64.dp else 0.dp
+          val navBarHeight = if (!isNavBarVisible) 0.dp else if (glassEnabled) 72.dp else 64.dp
           val miniPlayerHeight = if (miniPlayerState.isPlaybackActive) MiniPlayerDefaults.CompactHeight else 0.dp
           val totalBottomPadding = navBarHeight + miniPlayerHeight
           
           CompositionLocalProvider(
             LocalNavigationBarHeight provides totalBottomPadding
           ) {
-            if (targetTab in visibleTabs.indices) {
+            if (targetTab in visibleTabs.indices && (targetTab != shortsIdx || targetTab == selectedTab)) {
               visibleTabs[targetTab].content()
-            } else {
-              FolderListScreen.Content()
             }
           }
         }
       }
     }
 
-    if (showCommunityAutoPopup && !isCommunityPromptPermanentlyDismissed) {
-      CommunityLinksDialog(
-        isFollowupPrompt = isFollowupPrompt,
-        onDismissRequest = {
-          hasDismissedThisSession = true
-          showCommunityAutoPopup = false
-        }
-      )
-    }
   }
 }
 

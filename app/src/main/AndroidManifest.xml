@@ -90,8 +90,6 @@
                 <data android:scheme="content" />
                 <data android:scheme="file" />
 
-                <data android:scheme="http" />
-                <data android:scheme="https" />
 
                 <data android:mimeType="video/*" />
                 <data android:mimeType="audio/*" />
@@ -139,111 +137,6 @@
                 <data android:mimeType="video/*" />
                 <data android:mimeType="audio/*" />
                 <data android:mimeType="image/*" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="http" />
-                <data android:scheme="https" />
-                <data android:host="youtu.be" />
-                <data android:host="*youtube.com" />
-                <data android:host="*twitch.tv" />
-            </intent-filter>
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-
-                <data android:scheme="http" />
-                <data android:scheme="https" />
-                <data android:host="*"
-                    tools:ignore="AppLinkUrlError" />
-
-                <!-- basically copied from mpv-android -->
-                <!-- the duplicate patterns below work around an Android bug: -->
-                <!-- http://stackoverflow.com/questions/3400072/#answer-8599921 -->
-                <data android:pathPattern=".*\\.mkv" />
-                <data android:pathPattern=".*\\..*\\.mkv" />
-                <data android:pathPattern=".*\\..*\\..*\\.mkv" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.mkv" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.mkv" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.mkv" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.mkv" />
-
-                <data android:pathPattern=".*\\.mp4" />
-                <data android:pathPattern=".*\\..*\\.mp4" />
-                <data android:pathPattern=".*\\..*\\..*\\.mp4" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.mp4" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.mp4" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.mp4" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.mp4" />
-
-                <data android:pathPattern=".*\\.webm" />
-                <data android:pathPattern=".*\\..*\\.webm" />
-                <data android:pathPattern=".*\\..*\\..*\\.webm" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.webm" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.webm" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.webm" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.webm" />
-
-                <data android:pathPattern=".*\\.avi" />
-                <data android:pathPattern=".*\\..*\\.avi" />
-                <data android:pathPattern=".*\\..*\\..*\\.avi" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.avi" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.avi" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.avi" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.avi" />
-
-                <data android:pathPattern=".*\\.mov" />
-                <data android:pathPattern=".*\\..*\\.mov" />
-                <data android:pathPattern=".*\\..*\\..*\\.mov" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.mov" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.mov" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.mov" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.mov" />
-
-                <data android:pathPattern=".*\\.m4v" />
-                <data android:pathPattern=".*\\..*\\.m4v" />
-                <data android:pathPattern=".*\\..*\\..*\\.m4v" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.m4v" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.m4v" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.m4v" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.m4v" />
-
-                <data android:pathPattern=".*\\.flac" />
-                <data android:pathPattern=".*\\..*\\.flac" />
-                <data android:pathPattern=".*\\..*\\..*\\.flac" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.flac" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.flac" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.flac" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.flac" />
-
-                <data android:pathPattern=".*\\.mp3" />
-                <data android:pathPattern=".*\\..*\\.mp3" />
-                <data android:pathPattern=".*\\..*\\..*\\.mp3" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.mp3" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.mp3" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.mp3" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.mp3" />
-
-                <data android:pathPattern=".*\\.ogg" />
-                <data android:pathPattern=".*\\..*\\.ogg" />
-                <data android:pathPattern=".*\\..*\\..*\\.ogg" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.ogg" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.ogg" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.ogg" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.ogg" />
-
-                <data android:pathPattern=".*\\.m3u8*" />
-                <data android:pathPattern=".*\\..*\\.m3u8*" />
-                <data android:pathPattern=".*\\..*\\..*\\.m3u8*" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\.m3u8*" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.m3u8*" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.m3u8*" />
-                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\..*\\.m3u8*" />
             </intent-filter>
         </activity>
         <activity android:name=".presentation.crash.CrashActivity" />

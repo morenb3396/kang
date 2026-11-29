@@ -2,7 +2,6 @@ package xyz.mpv.rex.ui.player.delegates
 
 import android.app.Activity
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,12 +18,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import xyz.mpv.rex.ui.player.PlayerActivity
 import xyz.mpv.rex.ui.player.PlayerActivity.Companion.TAG
-import xyz.mpv.rex.ui.player.PlayerOrientation
 import xyz.mpv.rex.ui.player.ResumePlaybackMode
 import xyz.mpv.rex.ui.player.openContentFd
 import xyz.mpv.rex.ui.player.resolveUri
 import xyz.mpv.rex.utils.media.FolderPlaylistOps
 import xyz.mpv.rex.utils.media.HttpUtils
+import xyz.mpv.rex.ui.browser.networkstreaming.proxy.NetworkStreamingProxy
 
 /**
  * Controller responsible for parsing incoming launch intents, content URIs,
@@ -61,10 +60,12 @@ class PlayerIntentHandler(
    * @return The resolved file path, or null if not found
    */
   fun parsePathFromIntent(intent: Intent): String? =
-    when (intent.action) {
+    (when (intent.action) {
       Intent.ACTION_VIEW -> {
         val data = intent.data
-        if (data?.scheme.equals("smb", ignoreCase = true)) {
+        if (data?.scheme.equals("smb", ignoreCase = true) ||
+          data?.scheme == xyz.mpv.rex.domain.network.SmbMediaReference.SCHEME
+        ) {
           intent.dataString ?: data.toString()
         } else {
           data?.resolveUri(activity)
@@ -72,7 +73,11 @@ class PlayerIntentHandler(
       }
       Intent.ACTION_SEND -> parsePathFromSendIntent(intent)
       else -> intent.getStringExtra("uri")
-    }
+    })?.takeIf(::isAllowedPlaybackPath)
+
+  private fun isAllowedPlaybackPath(path: String): Boolean =
+    (!path.startsWith("http://", ignoreCase = true) && !path.startsWith("https://", ignoreCase = true)) ||
+      NetworkStreamingProxy.isRegisteredStream(path)
 
   /**
    * Parses the file path from a SEND intent.
@@ -143,7 +148,7 @@ class PlayerIntentHandler(
     // For HTTP/HTTPS URLs, extract from path (will be updated async via HTTP headers)
     if (HttpUtils.isNetworkStream(uri)) {
       // Get the last path segment and decode URL encoding
-      val path = uri.path ?: return uri.host ?: "Network Stream"
+      val path = uri.path ?: return uri.host ?: "网络视频"
       val lastSegment = path.substringAfterLast("/")
 
       if (lastSegment.isNotBlank()) {
@@ -152,7 +157,7 @@ class PlayerIntentHandler(
           java.net.URLDecoder.decode(lastSegment, "UTF-8")
             .substringBefore("?") // Remove query parameters
             .substringBefore("#") // Remove fragments (only for network streams)
-            .takeIf { it.isNotBlank() } ?: uri.host ?: "Network Stream"
+            .takeIf { it.isNotBlank() } ?: uri.host ?: "网络视频"
         } catch (e: Exception) {
           lastSegment
             .substringBefore("?")
@@ -161,11 +166,11 @@ class PlayerIntentHandler(
       }
 
       // If no filename in path, use hostname
-      return uri.host ?: "Network Stream"
+      return uri.host ?: "网络视频"
     }
 
     // For file:// and content:// URIs - preserve # characters as they're part of the filename
-    val lastSegment = uri.lastPathSegment?.substringAfterLast("/") ?: uri.path ?: "Unknown Video"
+    val lastSegment = uri.lastPathSegment?.substringAfterLast("/") ?: uri.path ?: "未知视频"
 
     // For local files, only decode URL encoding but preserve # characters
     return try {
@@ -253,6 +258,20 @@ class PlayerIntentHandler(
       ?: return null
 
     return when {
+      !isAllowedPlaybackPath(uri) -> null
+      uri.startsWith("${xyz.mpv.rex.domain.network.SmbMediaReference.SCHEME}://") -> {
+        if (!intent.getBooleanExtra("internal_launch", false)) return null
+        val reference = xyz.mpv.rex.domain.network.SmbMediaReference.fromUri(Uri.parse(uri)) ?: return null
+        runBlocking(Dispatchers.IO) {
+          val repository = org.koin.core.context.GlobalContext.get().get<xyz.mpv.rex.repository.NetworkRepository>()
+          val connection = repository.getConnectionById(reference.connectionId)
+            ?.takeIf { it.protocol == xyz.mpv.rex.domain.network.NetworkProtocol.SMB }
+            ?: return@runBlocking null
+          NetworkStreamingProxy.getInstance()?.registerStream(
+            java.util.UUID.randomUUID().toString(), connection, reference.path,
+          )
+        }
+      }
       uri.startsWith("content://") -> uri.toUri().openContentFd(activity)
       uri.startsWith("smb://", ignoreCase = true) -> {
         runBlocking(Dispatchers.IO) {
@@ -340,65 +359,6 @@ class PlayerIntentHandler(
   }
 
   /**
-   * Sets initial orientation synchronously from intent parameters or metadata cache
-   * to avoid orientation jumps on activity launch or intent update.
-   */
-  fun applyInitialOrientationFromIntent(targetIntent: Intent) {
-    val orient = activity.playerPreferences.orientation.get()
-    if (orient != PlayerOrientation.Video && orient != PlayerOrientation.Smart) {
-      activity.setOrientation()
-      return
-    }
-
-    // 1. Try saved orientation from intent extras (for Smart mode)
-    val intentSavedOrientation = targetIntent.getIntExtra("saved_orientation", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
-    if (orient == PlayerOrientation.Smart && intentSavedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
-      activity.requestedOrientation = intentSavedOrientation
-      activity.isOrientationRestored = true
-      Log.d(TAG, "applyInitialOrientationFromIntent - Smart mode: using restored orientation ${activity.requestedOrientation} from intent")
-      return
-    }
-
-    // 2. Try dimensions from intent extras (for Video/Smart mode)
-    val intentWidth = targetIntent.getIntExtra("width", -1)
-    val intentHeight = targetIntent.getIntExtra("height", -1)
-    val intentRotation = targetIntent.getIntExtra("rotation", 0)
-    if (intentWidth > 0 && intentHeight > 0) {
-      activity.setOrientation(intentWidth, intentHeight, intentRotation)
-      return
-    }
-
-    // 3. Fallback: try saved orientation from DB or metadata cache asynchronously
-    val targetFileName = getFileName(targetIntent).ifBlank { targetIntent.data?.lastPathSegment ?: "Unknown Video" }
-    activity.lifecycleScope.launch(Dispatchers.IO) {
-      if (orient == PlayerOrientation.Smart) {
-        val state = activity.playbackStateRepository.getVideoDataByTitle(targetFileName)
-        if (state?.savedOrientation != null && state.savedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
-          withContext(Dispatchers.Main) {
-            activity.requestedOrientation = state.savedOrientation!!
-            activity.isOrientationRestored = true
-            Log.d(TAG, "applyInitialOrientationFromIntent - Smart mode: using restored orientation ${activity.requestedOrientation} from DB")
-          }
-          return@launch
-        }
-      }
-
-      val path = parsePathFromIntent(targetIntent)
-      if (path != null) {
-        val file = File(path)
-        if (file.exists() && !xyz.mpv.rex.utils.storage.FileTypeUtils.isAudioFile(file)) {
-          val metadata = activity.metadataCache.getOrExtractMetadata(file, targetIntent.data ?: "".toUri(), targetFileName)
-          if (metadata != null && metadata.width > 0 && metadata.height > 0) {
-            withContext(Dispatchers.Main) {
-              activity.setOrientation(metadata.width, metadata.height, metadata.rotation)
-            }
-          }
-        }
-      }
-    }
-  }
-
-  /**
    * Handles new intents to load a different file without recreating the activity.
    */
   fun handleNewIntent(intent: Intent) {
@@ -410,9 +370,11 @@ class PlayerIntentHandler(
     val incomingFileName = getFileName(intent).ifBlank { intent.data?.lastPathSegment ?: "" }
     val incomingMediaIdentifier = if (incomingFileName.isNotBlank()) activity.getMediaIdentifier(intent, incomingFileName) else ""
 
-    val isSameMedia = activity.isReady && hasIntentMedia &&
-      ((incomingMediaIdentifier.isNotBlank() && incomingMediaIdentifier == activity.mediaIdentifier) ||
-       (incomingFileName.isNotBlank() && incomingFileName == activity.fileName))
+    val exactIdentity = incomingMediaIdentifier.isNotBlank() && incomingMediaIdentifier == activity.mediaIdentifier
+    val isNetworkItem = intent.hasExtra("network_connection_id") || activity.mediaIdentifier.startsWith("network_")
+    val sameName = !isNetworkItem && incomingFileName.isNotBlank() && incomingFileName == activity.fileName
+    val hasRequestedPosition = intent.hasExtra(xyz.mpv.rex.utils.media.MediaUtils.EXTRA_INITIAL_POSITION_MS)
+    val isSameMedia = activity.isReady && hasIntentMedia && !hasRequestedPosition && (exactIdentity || sameName)
 
     // If expanding active session without intent media, or if the exact same media is already active in foreground
     if (activity.isReady && (!hasIntentMedia || (isSameMedia && !activity.isInBackgroundPlayback && !activity.isManualBackgroundPlayback))) {
@@ -518,7 +480,7 @@ class PlayerIntentHandler(
       getFileName(intent)
     }
     if (fileName.isBlank()) {
-      fileName = intent.data?.lastPathSegment ?: "Unknown Video"
+      fileName = intent.data?.lastPathSegment ?: "未知视频"
     }
     activity.fileName = fileName
     activity.mediaIdentifier = activity.getMediaIdentifier(intent, fileName)
@@ -527,7 +489,7 @@ class PlayerIntentHandler(
     activity.jellyfinExternalInfo = xyz.mpv.rex.jellyfin.JellyfinExternalHelper.detect(intent)
 
     // Synchronously set orientation for the new file before displaying activity
-    applyInitialOrientationFromIntent(intent)
+    activity.beginPortraitPlayback()
 
     // Set HTTP headers (including referer) BEFORE loading the new file
     setHttpHeadersFromExtras(intent.extras)

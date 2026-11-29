@@ -211,7 +211,7 @@ fun CompactSpeedIndicator(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Reset Speed",
+                        contentDescription = "重置倍速",
                         modifier = Modifier.size(14.dp),
                         tint = if (matchTheme && !enableGlass) MaterialTheme.colorScheme.primary else contentColor
                     )

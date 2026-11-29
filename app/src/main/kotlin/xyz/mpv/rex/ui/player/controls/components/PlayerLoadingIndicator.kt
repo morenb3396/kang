@@ -1,5 +1,9 @@
 package xyz.mpv.rex.ui.player.controls.components
 
+import android.os.SystemClock
+import androidx.compose.runtime.produceState
+import kotlin.math.ceil
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -47,6 +51,7 @@ import org.koin.compose.koinInject
 import xyz.mpv.rex.R
 import xyz.mpv.rex.preferences.AppearancePreferences
 import xyz.mpv.rex.preferences.preference.collectAsState
+import xyz.mpv.rex.ui.player.MPVLifecycleLock
 
 private const val LOADING_SHOW_DELAY_MS = 250L
 private const val LOADING_HIDE_DELAY_MS = 250L
@@ -55,6 +60,7 @@ internal data class PlayerLoadingState(
   val visible: Boolean = false,
   val isCacheStall: Boolean = false,
   val percent: Int? = null,
+  val estimatedSeconds: Int? = null,
 )
 
 @Composable
@@ -63,6 +69,7 @@ internal fun rememberPlayerLoadingState(
   isLoadingUrl: Boolean = false,
   enabled: Boolean = true,
 ): PlayerLoadingState {
+  if (!MPVLifecycleLock.isNativeInitialized) return PlayerLoadingState()
   val path by MPVLib.propString["path"].collectAsState()
   val paused by MPVLib.propBoolean["pause"].collectAsState()
   val pausedForCache by MPVLib.propBoolean["paused-for-cache"].collectAsState()
@@ -106,12 +113,44 @@ internal fun rememberPlayerLoadingState(
     }
   }
 
-  val percent = if (isCacheStall) cacheBufferingState?.takeIf { it in 1..99 } else null
+  val percent = if (isCacheStall) cacheBufferingState?.takeIf { it in 0..99 } else null
+  val estimationActive = enabled && isCacheStall && paused != true && eofReached != true
+  val estimatedSeconds by produceState<Int?>(null, estimationActive, path) {
+    value = null
+    if (!estimationActive) return@produceState
+    var previous = MPVLib.getPropertyInt("cache-buffering-state") ?: 0
+    var lastAdvance = SystemClock.elapsedRealtime()
+    var progressPerSecond: Double? = null
+    while (true) {
+      delay(1_000)
+      if (!MPVLifecycleLock.isNativeInitialized) return@produceState
+      val now = SystemClock.elapsedRealtime()
+      val progress = MPVLib.getPropertyInt("cache-buffering-state")
+      if (progress == null || progress !in 0..99 || progress < previous) {
+        progressPerSecond = null
+        lastAdvance = now
+        value = null
+      } else if (progress > previous) {
+        val rate = (progress - previous) * 1000.0 / (now - lastAdvance).coerceAtLeast(1L)
+        val smoothedRate = progressPerSecond?.let { it * 0.6 + rate * 0.4 } ?: rate
+        progressPerSecond = smoothedRate
+        value = ceil((100 - progress) / smoothedRate).toInt().takeIf { it in 1..600 }
+        lastAdvance = now
+      } else if (now - lastAdvance >= 4_000L) {
+        progressPerSecond = null
+        value = null
+      } else if (value != null) {
+        value = (value!! - 1).coerceAtLeast(1)
+      }
+      previous = progress ?: 0
+    }
+  }
 
   return PlayerLoadingState(
     visible = visible,
     isCacheStall = isCacheStall,
     percent = percent,
+    estimatedSeconds = estimatedSeconds,
   )
 }
 
@@ -137,9 +176,14 @@ internal fun PlayerLoadingIndicator(
       )
 
       val percent = loadingState.percent
+      val estimatedSeconds = loadingState.estimatedSeconds
       val displayText = when {
-        percent != null && percent in 1..99 ->
-          stringResource(R.string.ui_loading_percent, percent)
+        percent != null && estimatedSeconds != null ->
+          stringResource(R.string.ui_buffering_eta, percent, estimatedSeconds)
+        percent != null ->
+          stringResource(R.string.ui_buffering_estimating, percent)
+        loadingState.isCacheStall ->
+          stringResource(R.string.ui_buffering_waiting)
         else ->
           stringResource(R.string.ui_loading)
       }

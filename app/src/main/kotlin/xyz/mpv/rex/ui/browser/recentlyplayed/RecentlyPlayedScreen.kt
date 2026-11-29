@@ -1,5 +1,7 @@
 package xyz.mpv.rex.ui.browser.recentlyplayed
 
+import xyz.mpv.rex.ui.browser.MainScreen
+
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -90,7 +92,7 @@ import xyz.mpv.rex.ui.browser.selection.rememberSelectionManager
 import xyz.mpv.rex.ui.browser.states.EmptyState
 import xyz.mpv.rex.ui.utils.LocalBackStack
 import xyz.mpv.rex.ui.utils.navigateBack
-import xyz.mpv.rex.utils.media.MediaUtils
+import xyz.mpv.rex.kang.ui.openRecentMedia
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -115,7 +117,7 @@ object RecentlyPlayedScreen : Screen {
     val deleteDialogOpen = rememberSaveable { mutableStateOf(false) }
     val deleteFilesCheckbox = rememberSaveable { mutableStateOf(false) }
     val advancedPreferences = koinInject<AdvancedPreferences>()
-    val enableRecentlyPlayed by advancedPreferences.enableRecentlyPlayed.collectAsState()
+    val enableRecentlyPlayed by koinInject<xyz.mpv.rex.preferences.PrivacyPreferences>().keepHistory.collectAsState()
     val navigationBarHeight = xyz.mpv.rex.ui.browser.LocalNavigationBarHeight.current
 
     val isFabVisible = remember { mutableStateOf(true) }
@@ -184,6 +186,7 @@ object RecentlyPlayedScreen : Screen {
     }
 
     Scaffold(
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
           BrowserTopBar(
             title = stringResource(R.string.recently_played),
@@ -202,7 +205,8 @@ object RecentlyPlayedScreen : Screen {
             onCancelSelection = { selectionManager.clear() },
             onSortClick = null, // No sorting in recently played
             onSettingsClick = {
-              backStack.add(xyz.mpv.rex.ui.preferences.PreferencesScreen)
+              if (backStack.lastOrNull() == MainScreen) MainScreen.requestSettings()
+              else backStack.add(xyz.mpv.rex.kang.ui.KangSettingsRoute)
             },
             normalPlayClick = if (hidePlayFabShowInHeader && recentItems.isNotEmpty()) {
               {
@@ -210,7 +214,7 @@ object RecentlyPlayedScreen : Screen {
                   val recentlyPlayedVideos = xyz.mpv.rex.utils.history.RecentlyPlayedOps.getRecentlyPlayed(limit = 1)
                   val lastPlayed = recentlyPlayedVideos.firstOrNull()
                   if (lastPlayed != null) {
-                    MediaUtils.playFile(lastPlayed.filePath, context, "recently_played_button")
+                    backStack.openRecentMedia(lastPlayed.filePath, context, "recently_played_button")
                   } else {
                     android.widget.Toast.makeText(context, context.getString(R.string.no_recently_played_videos), android.widget.Toast.LENGTH_SHORT).show()
                   }
@@ -285,7 +289,7 @@ object RecentlyPlayedScreen : Screen {
                                     xyz.mpv.rex.utils.history.RecentlyPlayedOps.getRecentlyPlayed(limit = 1)
                                   val lastPlayed = recentlyPlayedVideos.firstOrNull()
                                   if (lastPlayed != null) {
-                                    MediaUtils.playFile(
+                                    backStack.openRecentMedia(
                                       lastPlayed.filePath,
                                       context,
                                       "recently_played_button"
@@ -375,7 +379,7 @@ object RecentlyPlayedScreen : Screen {
             onVideoClick = { video ->
               // Always play individual videos without creating a playlist
               // regardless of playlist mode setting
-              MediaUtils.playFile(video, context, "recently_played")
+              backStack.openRecentMedia(video.path, context, "recently_played")
             },
             onPlaylistClick = { playlistItem ->
               // Navigate to playlist detail screen

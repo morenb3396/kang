@@ -68,12 +68,20 @@ enum class PlayerButton(
  * A list of all buttons that the user can choose from in the customization menu.
  * Excludes NONE (placeholder) and constant buttons (BACK_ARROW, VIDEO_TITLE).
  */
-val allPlayerButtons =
-  PlayerButton.values().filter {
-    it != PlayerButton.NONE &&
-      it != PlayerButton.BACK_ARROW &&
-      it != PlayerButton.VIDEO_TITLE
-  }
+val allPlayerButtons = listOf(
+  PlayerButton.PLAYBACK_SPEED,
+  PlayerButton.DECODER,
+  PlayerButton.SCREEN_ROTATION,
+  PlayerButton.PICTURE_IN_PICTURE,
+  PlayerButton.ASPECT_RATIO,
+  PlayerButton.MORE_OPTIONS,
+  PlayerButton.REPEAT_MODE,
+  PlayerButton.SHUFFLE,
+  PlayerButton.VIDEO_QUALITY,
+)
+
+internal fun PlayerButton.isAvailableInKang(): Boolean =
+  this == PlayerButton.BACK_ARROW || this == PlayerButton.VIDEO_TITLE || this in allPlayerButtons
 
 /**
  * Gets the human-readable label for a player button.

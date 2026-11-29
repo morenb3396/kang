@@ -31,9 +31,6 @@ class PlayerKeyEventHandler(
     event: KeyEvent?,
     fallback: () -> Boolean,
   ): Boolean {
-    val isTrackSheetOpen =
-      viewModel.sheetShown.value == Sheets.SubtitleTracks ||
-        viewModel.sheetShown.value == Sheets.AudioTracks
     val isNoSheetOpen = viewModel.sheetShown.value == Sheets.None
 
     when (keyCode) {
@@ -45,9 +42,6 @@ class PlayerKeyEventHandler(
       KeyEvent.KEYCODE_DPAD_RIGHT,
       KeyEvent.KEYCODE_DPAD_LEFT,
         -> {
-        if (isTrackSheetOpen) {
-          return fallback()
-        }
 
         if (isNoSheetOpen) {
           when (keyCode) {
@@ -66,9 +60,6 @@ class PlayerKeyEventHandler(
       }
 
       KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-        if (isTrackSheetOpen) {
-          return fallback()
-        }
         return fallback()
       }
 

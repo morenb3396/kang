@@ -14,6 +14,7 @@ import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.preferences.preference.getEnum
 import xyz.mpv.rex.ui.theme.AppTheme
 import xyz.mpv.rex.ui.theme.DarkMode
+import xyz.mpv.rex.ui.theme.KangGlassMode
 import xyz.mpv.rex.ui.theme.spacing
 import kotlinx.collections.immutable.ImmutableList
 
@@ -21,6 +22,7 @@ class AppearancePreferences(
   preferenceStore: PreferenceStore,
 ) {
   val darkMode = preferenceStore.getEnum("dark_mode", DarkMode.System)
+  val kangGlassMode = preferenceStore.getEnum("kang_glass_mode", KangGlassMode.Soft)
   val appTheme = preferenceStore.getEnum("app_theme", AppTheme.Dynamic)
   val appLanguage = preferenceStore.getString("app_language", "")
   val onboardingCompleted = preferenceStore.getBoolean("onboarding_completed", false)
@@ -35,16 +37,13 @@ class AppearancePreferences(
   val enableGlassSeekbarBackground = preferenceStore.getBoolean("enable_glass_seekbar_background", false)
   val enableBounceAnimation = preferenceStore.getBoolean("enable_bounce_animation", false)
   val showCommunityIcon = preferenceStore.getBoolean("show_community_icon", true)
-  val communityPromptDismissedPermanently = preferenceStore.getBoolean("community_prompt_dismissed_permanently", false)
-  val communityFirstAppOpenTimestamp = preferenceStore.getLong("community_first_app_open_timestamp", 0L)
-  val communityAlreadyJoinedTimestamp = preferenceStore.getLong("community_already_joined_timestamp", 0L)
 
   val showHiddenFiles = preferenceStore.getBoolean("show_hidden_files", false)
   val customProfileName = preferenceStore.getString("custom_profile_name", "")
   val customProfileImagePath = preferenceStore.getString("custom_profile_image_path", "")
   val showUnplayedOldVideoLabel = preferenceStore.getBoolean("show_unplayed_old_video_label", true)
   val unplayedOldVideoDays = preferenceStore.getInt("unplayed_old_video_days", 7)
-  val showNetworkThumbnails = preferenceStore.getBoolean("show_network_thumbnails", false)
+  val showNetworkThumbnails = preferenceStore.getBoolean("show_network_thumbnails", true)
   val seekbarStyle = preferenceStore.getEnum("seekbar_style", SeekbarStyle.Standard)
   val playerAlwaysDarkMode = preferenceStore.getBoolean("player_always_dark_mode", true)
   val hidePlayFabShowInHeader = preferenceStore.getBoolean("hide_play_fab_show_in_header", false)
@@ -65,7 +64,7 @@ class AppearancePreferences(
   val topRightControls =
     preferenceStore.getString(
       "top_right_controls",
-      "VIDEO_QUALITY,CURRENT_CHAPTER,DECODER,AUDIO_TRACK,SUBTITLES,MORE_OPTIONS",
+      "VIDEO_QUALITY,DECODER,MORE_OPTIONS",
     )
 
   val bottomRightControls =
@@ -77,19 +76,19 @@ class AppearancePreferences(
   val bottomLeftControls =
     preferenceStore.getString(
       "bottom_left_controls",
-      "LOCK_CONTROLS,BACKGROUND_PLAYBACK,SCREEN_ROTATION,PLAYBACK_SPEED,REPEAT_MODE,SHUFFLE,AB_LOOP",
+      "SCREEN_ROTATION,PLAYBACK_SPEED,REPEAT_MODE,SHUFFLE",
     )
 
   val portraitBottomControls =
     preferenceStore.getString(
       "portrait_bottom_controls",
-      "VIDEO_QUALITY,DECODER,AUDIO_TRACK,SUBTITLES,PLAYBACK_SPEED,REPEAT_MODE,SHUFFLE,SCREEN_ROTATION,LOCK_CONTROLS,BACKGROUND_PLAYBACK,PICTURE_IN_PICTURE,ASPECT_RATIO",
+      "VIDEO_QUALITY,DECODER,PLAYBACK_SPEED,REPEAT_MODE,SHUFFLE,SCREEN_ROTATION,PICTURE_IN_PICTURE,ASPECT_RATIO",
     )
 
   val moreSheetControls =
     preferenceStore.getString(
       "more_sheet_controls",
-      "VIDEO_QUALITY,SCREEN_ROTATION,DECODER,AUDIO_TRACK,SUBTITLES,PLAYBACK_SPEED,REPEAT_MODE,SHUFFLE,VIDEO_ZOOM,FRAME_NAVIGATION,ASPECT_RATIO,PICTURE_IN_PICTURE,LOCK_CONTROLS,SLEEP_TIMER",
+      "VIDEO_QUALITY,SCREEN_ROTATION,DECODER,PLAYBACK_SPEED,REPEAT_MODE,SHUFFLE,ASPECT_RATIO,PICTURE_IN_PICTURE",
     )
 
   fun parseButtons(
@@ -105,7 +104,7 @@ class AppearancePreferences(
         } catch (_: IllegalArgumentException) {
           null
         }
-      }.filter { it != PlayerButton.NONE }
+      }.filter { it.isAvailableInKang() }
       .filter { usedButtons.add(it) }
       .toList()
 }

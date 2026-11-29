@@ -1,7 +1,5 @@
 package xyz.mpv.rex.ui.browser.networkstreaming
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,33 +10,32 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.rounded.SignalWifiStatusbarConnectedNoInternet4
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import xyz.mpv.rex.R
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -46,19 +43,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import xyz.mpv.rex.domain.network.NetworkConnection
+import xyz.mpv.rex.domain.network.smbInitialPath
+import xyz.mpv.rex.domain.network.NetworkProtocol
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.presentation.Screen
-import xyz.mpv.rex.presentation.components.GroupedListColumn
-import xyz.mpv.rex.presentation.components.GroupedListItem
 import xyz.mpv.rex.presentation.components.GroupPosition
 import xyz.mpv.rex.ui.browser.components.BrowserTopBar
 import xyz.mpv.rex.ui.browser.cards.NetworkConnectionCard
@@ -66,15 +69,22 @@ import xyz.mpv.rex.ui.browser.dialogs.AddConnectionSheet
 import xyz.mpv.rex.ui.browser.dialogs.EditConnectionSheet
 import xyz.mpv.rex.ui.preferences.GroupedPreferenceCard
 import xyz.mpv.rex.ui.preferences.PreferenceSectionHeader
-import xyz.mpv.rex.ui.preferences.PreferencesScreen
+import xyz.mpv.rex.ui.browser.MainScreen
+import xyz.mpv.rex.database.MpvExDatabase
+import xyz.mpv.rex.database.entities.RecentlyPlayedEntity
+import xyz.mpv.rex.domain.thumbnail.ThumbnailRepository
+import xyz.mpv.rex.preferences.PrivacyPreferences
+import xyz.mpv.rex.ui.browser.recentlyplayed.toVideo
+import xyz.mpv.rex.kang.recording.FlightHomeActions
+import xyz.mpv.rex.kang.recording.FlightRecordsRoute
+import xyz.mpv.rex.kang.ui.openRecentMedia
+import org.koin.compose.koinInject
 import xyz.mpv.rex.ui.utils.LocalBackStack
 import xyz.mpv.rex.ui.utils.navigateBack
-import xyz.mpv.rex.utils.media.MediaUtils
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import org.koin.compose.koinInject
-import xyz.mpv.rex.preferences.FolderViewMode
-import android.widget.Toast
 
 @Serializable
 object NetworkStreamingScreen : Screen {
@@ -87,24 +97,21 @@ object NetworkStreamingScreen : Screen {
       viewModel(factory = NetworkStreamingViewModel.factory(context.applicationContext as android.app.Application))
 
     val connections by viewModel.connections.collectAsState()
+    val historyDao = koinInject<MpvExDatabase>().recentlyPlayedDao()
+    val keepHistory by koinInject<PrivacyPreferences>().keepHistory.collectAsState()
+    val recent by remember(historyDao) { historyDao.observeRecentlyPlayed(3) }.collectAsState(initial = emptyList())
     val connectionStatuses by viewModel.connectionStatuses.collectAsState()
-    val browserPreferences = koinInject<xyz.mpv.rex.preferences.BrowserPreferences>()
-    val playedLinksSerialized by browserPreferences.playedNetworkLinks.collectAsState()
-    val playedLinks by remember(playedLinksSerialized) {
-      derivedStateOf {
-        if (playedLinksSerialized.isBlank()) {
-          emptyList()
-        } else {
-          playedLinksSerialized.split("\n").filter { it.isNotBlank() }
-        }
-      }
-    }
     var showAddSheet by remember { mutableStateOf(false) }
     var editingConnection by remember { mutableStateOf<NetworkConnection?>(null) }
     val navigationBarHeight = xyz.mpv.rex.ui.browser.LocalNavigationBarHeight.current
 
     // LazyList state for scroll tracking
     val listState = remember { LazyListState() }
+    LaunchedEffect(listState) {
+      MainScreen.scrollToTopRequest.collect { tabId ->
+        if (tabId == "home") listState.animateScrollToItem(0)
+      }
+    }
 
     // Track scroll direction to show/hide FAB
     var previousFirstVisibleItemIndex by remember { mutableIntStateOf(0) }
@@ -140,9 +147,10 @@ object NetworkStreamingScreen : Screen {
     }
 
     Scaffold(
+      containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
           BrowserTopBar(
-            title = stringResource(R.string.network),
+            title = "首页",
             isInSelectionMode = false,
             selectedCount = 0,
             totalCount = 0,
@@ -152,7 +160,8 @@ object NetworkStreamingScreen : Screen {
           // Search functionality disabled for production
           onSearchClick = null,
           onSettingsClick = {
-            backstack.add(xyz.mpv.rex.ui.preferences.PreferencesScreen)
+            if (backstack.lastOrNull() == MainScreen) MainScreen.requestSettings()
+            else backstack.add(xyz.mpv.rex.kang.ui.KangSettingsRoute)
           },
           onDeleteClick = null,
           onRenameClick = null,
@@ -185,144 +194,29 @@ object NetworkStreamingScreen : Screen {
           start = 0.dp,
           end = 0.dp,
           top = 4.dp,
-          bottom = navigationBarHeight + 12.dp
+          bottom = navigationBarHeight + 84.dp
         ),
       ) {
-          // Section 1: Stream Link
-          item(key = "stream_link") {
-            StreamLinkSection(
-              onPlayLink = { url ->
-                val currentList = playedLinks.toMutableList()
-                currentList.remove(url)
-                currentList.add(0, url)
-                val cappedList = if (currentList.size > 20) currentList.take(20) else currentList
-                browserPreferences.playedNetworkLinks.set(cappedList.joinToString("\n"))
-
-                MediaUtils.playFile(url, context, "network_stream")
-              },
-            )
+          item(key = "flight_actions") {
+            FlightHomeActions { backstack.add(FlightRecordsRoute) }
           }
-
-          // Section 1b: Played Links History Section
-          if (playedLinks.isNotEmpty()) {
-            item(key = "recent_links_header") {
+          if (keepHistory && recent.isNotEmpty()) {
+            item(key = "recent_header") {
               Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
               ) {
-                PreferenceSectionHeader(
-                  title = stringResource(R.string.network_recent_links),
-                  modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                  onClick = { browserPreferences.playedNetworkLinks.set("") },
-                  modifier = Modifier.padding(end = 12.dp),
-                ) {
-                  Text(stringResource(R.string.network_clear_all_links))
-                }
+                Text("最近播放", style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { MainScreen.requestTab(1) }) { Text("全部历史") }
               }
             }
-
-            item(key = "recent_links_list") {
-              GroupedListColumn(
-                modifier = Modifier.padding(horizontal = 16.dp),
-              ) {
-                val clipboardManager =
-                  context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-
-                playedLinks.forEachIndexed { index, link ->
-                  GroupedListItem(
-                    position = when {
-                      playedLinks.size == 1 -> GroupPosition.ONLY
-                      index == 0 -> GroupPosition.FIRST
-                      index == playedLinks.size - 1 -> GroupPosition.LAST
-                      else -> GroupPosition.MIDDLE
-                    },
-                  ) {
-                    @OptIn(ExperimentalFoundationApi::class)
-                    Row(
-                      modifier = Modifier
-                        .fillMaxWidth()
-                        .combinedClickable(
-                          onClick = {
-                            // Play link and move to top
-                            val currentList = playedLinks.toMutableList()
-                            currentList.remove(link)
-                            currentList.add(0, link)
-                            browserPreferences.playedNetworkLinks.set(currentList.joinToString("\n"))
-                            MediaUtils.playFile(link, context, "network_stream")
-                          },
-                          onLongClick = {
-                            // Copy link to clipboard
-                            clipboardManager?.setPrimaryClip(
-                              android.content.ClipData.newPlainText("link", link)
-                            )
-                            Toast.makeText(
-                              context,
-                              context.getString(R.string.copied_to_clipboard),
-                              Toast.LENGTH_SHORT,
-                            ).show()
-                          },
-                        )
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                      Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        modifier = Modifier.size(36.dp),
-                      ) {
-                        Box(contentAlignment = Alignment.Center) {
-                          Icon(
-                            imageVector = Icons.Filled.Link,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                          )
-                        }
-                      }
-                      Column(
-                        modifier = Modifier
-                          .weight(1f)
-                          .padding(horizontal = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                      ) {
-                        Text(
-                          text = android.net.Uri.parse(link).lastPathSegment
-                            ?.takeIf { it.isNotBlank() } ?: link,
-                          style = MaterialTheme.typography.bodyMedium,
-                          fontWeight = FontWeight.Medium,
-                          color = MaterialTheme.colorScheme.onSurface,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                          text = link,
-                          style = MaterialTheme.typography.bodySmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                      }
-                      IconButton(
-                        onClick = {
-                          val currentList = playedLinks.toMutableList()
-                          currentList.remove(link)
-                          browserPreferences.playedNetworkLinks.set(currentList.joinToString("\n"))
-                        },
-                        modifier = Modifier.size(28.dp),
-                      ) {
-                        Icon(
-                          imageVector = Icons.Filled.Close,
-                          contentDescription = stringResource(R.string.network_remove_link_action),
-                          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                          modifier = Modifier.size(16.dp),
-                        )
-                      }
-                    }
-                  }
-                }
-              }
+            items(recent, key = { "recent:${it.filePath}" }) { entry ->
+              ListItem(
+                headlineContent = { Text(entry.fileName, Modifier.basicMarquee(), maxLines = 1) },
+                leadingContent = { RecentMediaThumbnail(entry) },
+                modifier = Modifier.clickable { backstack.openRecentMedia(entry.filePath, context, "recently_played") },
+              )
             }
           }
 
@@ -393,7 +287,7 @@ object NetworkStreamingScreen : Screen {
                       NetworkBrowserScreen(
                         connectionId = conn.id,
                         connectionName = conn.name,
-                        currentPath = "/",  // Always start at root - conn.path is already included in connection
+                        currentPath = if (conn.protocol == NetworkProtocol.SMB) conn.smbInitialPath.ifEmpty { "/" } else "/",
                       ),
                     )
                   }
@@ -443,86 +337,24 @@ object NetworkStreamingScreen : Screen {
 }
 
 @Composable
-private fun StreamLinkSection(
-  onPlayLink: (String) -> Unit,
-) {
-  val context = LocalContext.current
-  var linkUrl by rememberSaveable { mutableStateOf("") }
-
-  fun pasteFromClipboard(): String? {
-    val clipboardManager =
-      context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-    val clipData = clipboardManager?.primaryClip
-    if (clipData != null && clipData.itemCount > 0) {
-      val text = clipData.getItemAt(0).text?.toString() ?: ""
-      if (text.isNotBlank()) {
-        return text
-      }
-    }
-    return null
+private fun RecentMediaThumbnail(entry: RecentlyPlayedEntity) {
+  val thumbnails = koinInject<ThumbnailRepository>()
+  val width = with(LocalDensity.current) { 112.dp.roundToPx() }
+  val height = with(LocalDensity.current) { 96.dp.roundToPx() }
+  val cover by produceState<android.graphics.Bitmap?>(null, entry.filePath, entry.fileSize, width, height) {
+    val video = withContext(Dispatchers.IO) { entry.toVideo() }
+    value = thumbnails.getThumbnail(video, width, height)
   }
-
-  Column(
-    modifier = Modifier.fillMaxWidth(),
+  Box(
+    Modifier.size(width = 112.dp, height = 96.dp).clip(MaterialTheme.shapes.medium)
+      .background(MaterialTheme.colorScheme.secondaryContainer),
+    contentAlignment = Alignment.Center,
   ) {
-    PreferenceSectionHeader(
-      title = stringResource(R.string.stream_link),
-      modifier = Modifier.padding(top = 4.dp),
-    )
-
-    // Single M3E row: text input + one combined Paste/Play action
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      OutlinedTextField(
-        value = linkUrl,
-        onValueChange = { linkUrl = it },
-        placeholder = {
-          Text(
-            text = stringResource(R.string.network_stream_link_hint),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        },
-        leadingIcon = {
-          Icon(
-            imageVector = Icons.Filled.Link,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        },
-        modifier = Modifier.weight(1f),
-        singleLine = true,
-        shape = MaterialTheme.shapes.large,
-      )
-
-      // One button, two jobs: paste when empty, play when filled
-      FilledTonalButton(
-        onClick = {
-          if (linkUrl.isBlank()) {
-            pasteFromClipboard()?.let { linkUrl = it }
-          } else {
-            onPlayLink(linkUrl)
-            linkUrl = ""
-          }
-        },
-        modifier = Modifier.height(56.dp),
-        shape = MaterialTheme.shapes.large,
-        colors = ButtonDefaults.filledTonalButtonColors(
-          containerColor = MaterialTheme.colorScheme.primaryContainer,
-          contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
-      ) {
-        Icon(
-          imageVector = if (linkUrl.isBlank()) Icons.Filled.ContentPaste else Icons.Filled.PlayArrow,
-          contentDescription = stringResource(
-            if (linkUrl.isBlank()) R.string.paste else R.string.play
-          ),
-        )
-      }
+    val bitmap = cover
+    if (bitmap != null) {
+      Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+    } else {
+      Icon(Icons.Default.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
     }
   }
 }

@@ -38,6 +38,9 @@ class ExternalPlaylistTest {
     val uri1 = mockk<Uri>()
     val uri2 = mockk<Uri>()
     val uri3 = mockk<Uri>()
+    every { uri1.scheme } returns "file"
+    every { uri2.scheme } returns "content"
+    every { uri3.scheme } returns "smb"
     every { uri1.lastPathSegment } returns "Ep01.mkv"
     every { uri2.lastPathSegment } returns "Ep02.mkv"
     every { uri3.lastPathSegment } returns "Ep03.mkv"
@@ -73,14 +76,18 @@ class ExternalPlaylistTest {
   fun `extractExternalPlaylist falls back to lastPathSegment when names are absent`() {
     val uri1 = mockk<Uri>()
     val uri2 = mockk<Uri>()
+    val webUri = mockk<Uri>()
+    every { uri1.scheme } returns "file"
+    every { uri2.scheme } returns "content"
+    every { webUri.scheme } returns "https"
     every { uri1.lastPathSegment } returns "video1.mp4"
     every { uri2.lastPathSegment } returns "video2.mp4"
     every { uri1.path } returns "/video1.mp4"
     every { uri2.path } returns "/video2.mp4"
 
     val intent = mockk<Intent>(relaxed = true)
-    every { intent.getParcelableArrayListExtra<Uri>("video_list", any()) } returns arrayListOf(uri1, uri2)
-    every { intent.getParcelableArrayListExtra<Parcelable>("video_list") } returns arrayListOf(uri1, uri2)
+    every { intent.getParcelableArrayListExtra<Uri>("video_list", any()) } returns arrayListOf(webUri, uri1, uri2)
+    every { intent.getParcelableArrayListExtra<Parcelable>("video_list") } returns arrayListOf(webUri, uri1, uri2)
     every { intent.getStringArrayExtra("video_list.name") } returns null
     every { intent.getStringArrayListExtra("video_list.name") } returns null
     every { intent.getCharSequenceArrayExtra("video_list.name") } returns null
@@ -90,7 +97,8 @@ class ExternalPlaylistTest {
 
     val playlist = FolderPlaylistOps.extractExternalPlaylist(intent)
     assertNotNull(playlist)
-    assertEquals(listOf("video1.mp4", "video2.mp4"), playlist!!.titles)
+    assertEquals(listOf(uri1, uri2), playlist!!.items)
+    assertEquals(listOf("video1.mp4", "video2.mp4"), playlist.titles)
     assertEquals(0, playlist.initialIndex)
   }
 

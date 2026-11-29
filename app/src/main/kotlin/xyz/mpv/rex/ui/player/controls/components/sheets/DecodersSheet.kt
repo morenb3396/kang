@@ -29,7 +29,7 @@ fun DecodersSheet(
   onDismissRequest: () -> Unit,
 ) {
   GenericTracksSheet(
-    Decoder.entries.minusElement(Decoder.Auto).toImmutableList(),
+    Decoder.entries.toImmutableList(),
     track = {
       DecoderCard(
         decoder = it,
@@ -83,28 +83,14 @@ fun DecoderCard(
           color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
         )
         Text(
-          text = decoder.value,
+          text = when (decoder) {
+            Decoder.SW -> "使用处理器解码"
+            Decoder.HW -> "使用系统硬件解码并复制画面"
+            Decoder.HWPlus -> "使用系统硬件直接输出画面"
+            Decoder.Auto -> "由播放器选择解码方式"
+          },
           style = MaterialTheme.typography.labelMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-      Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                else MaterialTheme.colorScheme.surfaceContainerHighest,
-      ) {
-        Text(
-          text = when (decoder) {
-            Decoder.HWPlus -> "HW+"
-            Decoder.HW -> "HW"
-            Decoder.SW -> "SW"
-            else -> decoder.name
-          },
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.Bold,
-          color = if (isSelected) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
       }
     }

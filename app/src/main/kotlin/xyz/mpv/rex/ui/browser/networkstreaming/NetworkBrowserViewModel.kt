@@ -64,17 +64,17 @@ class NetworkBrowserViewModel(
 
       try {
         val connection = repository.getConnectionById(connectionId)
-          ?: throw Exception("Connection not found")
+          ?: error("找不到服务器配置")
 
         repository.listFiles(connection, currentPath)
           .onSuccess { fileList ->
             _items.value = fileList.sortedWith(listComparator())
           }
           .onFailure { e ->
-            _error.value = e.message ?: "Unknown error"
+            _error.value = e.message ?: "无法读取共享目录"
           }
       } catch (e: Exception) {
-        _error.value = e.message ?: "Unknown error"
+        _error.value = e.message ?: "无法读取共享目录"
       } finally {
         _isLoading.value = false
       }
@@ -96,14 +96,14 @@ class NetworkBrowserViewModel(
     viewModelScope.launch {
       try {
         val connection = repository.getConnectionById(connectionId)
-          ?: throw Exception("Connection not found")
+          ?: error("找不到服务器配置")
 
         // Use proxy server for protocols that need seeking support
         val useProxy = connection.protocol in PROXY_PROTOCOLS
 
         val uri = if (useProxy) {
           val proxy = xyz.mpv.rex.ui.browser.networkstreaming.proxy.NetworkStreamingProxy.getInstance()
-            ?: throw IllegalStateException("Local proxy unavailable; network playback requires the Network permission")
+            ?: error("无法启动播放服务，请检查应用的网络权限")
           val streamId = "${connectionId}_${System.currentTimeMillis()}"
           val proxyUrl = proxy.registerStream(
             streamId = streamId,
@@ -138,7 +138,7 @@ class NetworkBrowserViewModel(
         application.startActivity(intent)
       } catch (e: Exception) {
         Log.e(TAG, "Error playing video", e)
-        _error.value = e.message ?: "Unknown error"
+        _error.value = e.message ?: "无法播放此文件"
       }
     }
   }

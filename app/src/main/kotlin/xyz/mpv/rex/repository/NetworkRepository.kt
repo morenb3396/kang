@@ -7,6 +7,7 @@ import xyz.mpv.rex.domain.network.ConnectionStatus
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkFile
 import xyz.mpv.rex.domain.network.NetworkProtocol
+import xyz.mpv.rex.domain.network.smbShareName
 import xyz.mpv.rex.ui.browser.networkstreaming.clients.NetworkClient
 import xyz.mpv.rex.ui.browser.networkstreaming.clients.NetworkClientFactory
 import kotlinx.coroutines.flow.Flow
@@ -72,7 +73,7 @@ class NetworkRepository(
     }
 
     return (smbConnections.firstOrNull {
-      it.path.trim('/').equals(cleanShare, ignoreCase = true)
+      it.smbShareName.equals(cleanShare, ignoreCase = true)
     } ?: smbConnections.firstOrNull {
       it.path.trim('/').isEmpty()
     }?.copy(path = cleanShare))?.let(::withCredential)
