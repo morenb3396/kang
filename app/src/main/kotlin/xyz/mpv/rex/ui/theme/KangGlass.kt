@@ -81,23 +81,28 @@ internal fun Modifier.kangGlass(
   base: Color = MaterialTheme.colorScheme.surfaceContainer,
   emphasized: Boolean = false,
   backdrop: KangBackdrop? = null,
+  darkSurface: Boolean = false,
 ): Modifier {
   val mode = LocalKangGlassMode.current
   if (mode == KangGlassMode.Off) return clip(shape).background(base)
   val colors = MaterialTheme.colorScheme
-  val isLight = colors.background.luminance() > 0.5f
+  val isLight = !darkSurface && colors.background.luminance() > 0.5f
   val opacity = when (mode) {
     KangGlassMode.Clear -> if (isLight) 0.64f else 0.58f
     KangGlassMode.Soft -> if (isLight) 0.84f else 0.78f
     KangGlassMode.Off -> 1f
   }
-  val topTint = lerp(base, colors.primaryContainer, if (emphasized) 0.44f else 0.16f)
-  val specular = if (isLight) Color.White else colors.primaryContainer
+  val topTint = if (darkSurface) {
+    lerp(base, Color.White, if (emphasized) 0.14f else 0.06f)
+  } else {
+    lerp(base, colors.primaryContainer, if (emphasized) 0.44f else 0.16f)
+  }
+  val specular = if (isLight) Color.White else if (darkSurface) Color.White else colors.primaryContainer
   val sheenAlpha = when {
     mode == KangGlassMode.Clear && isLight -> 0.56f
-    mode == KangGlassMode.Clear -> 0.18f
+    mode == KangGlassMode.Clear -> 0.14f
     isLight -> 0.36f
-    else -> 0.12f
+    else -> 0.09f
   }
   val fill = Brush.linearGradient(
     colors = listOf(
@@ -109,9 +114,11 @@ internal fun Modifier.kangGlass(
   val rim = Brush.linearGradient(
     colors = listOf(
       if (isLight) Color.White.copy(alpha = if (mode == KangGlassMode.Clear) 0.78f else 0.62f)
-      else Color.White.copy(alpha = if (mode == KangGlassMode.Clear) 0.28f else 0.20f),
-      colors.outlineVariant.copy(alpha = if (mode == KangGlassMode.Clear) 0.26f else 0.18f),
-      colors.onSurface.copy(alpha = if (isLight) 0.08f else 0.12f),
+      else Color.White.copy(alpha = if (mode == KangGlassMode.Clear) 0.22f else 0.16f),
+      if (darkSurface) Color.White.copy(alpha = 0.08f)
+      else colors.outlineVariant.copy(alpha = if (mode == KangGlassMode.Clear) 0.26f else 0.18f),
+      if (darkSurface) Color.White.copy(alpha = 0.04f)
+      else colors.onSurface.copy(alpha = if (isLight) 0.08f else 0.12f),
     ),
   )
   val frosted = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

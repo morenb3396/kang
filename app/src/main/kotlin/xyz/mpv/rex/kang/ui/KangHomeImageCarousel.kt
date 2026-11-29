@@ -187,9 +187,13 @@ internal class HomeBannerState {
   }
 }
 
+private object HomeBannerSession {
+  val state = HomeBannerState()
+}
+
 /**
- * Hoisted above LazyColumn in NetworkStreamingScreen so scrolling away and returning to the top
- * never disposes the deck, never flashes the empty state, and preserves the exact swiped page.
+ * Backed by [HomeBannerSession] so navigating to the full-screen image viewer or switching tabs
+ * and returning keeps the exact same 5-image group and page without auto-refreshing.
  */
 @Composable
 internal fun rememberHomeBannerState(
@@ -200,9 +204,11 @@ internal fun rememberHomeBannerState(
   val repository = koinInject<NetworkRepository>()
   val shortsIndex = koinInject<ShortsIndex>()
   val catalogScanner = koinInject<CatalogScanner>()
-  val state = remember { HomeBannerState() }
+  val state = HomeBannerSession.state
 
   val indexedMedia by remember(database) { database.shortsIndexDao().observeAllMedia() }
+    .collectAsState(initial = null)
+  val observedConnections by remember(repository) { repository.getAllConnections() }
     .collectAsState(initial = null)
   val catalogDirs by remember(database) { database.catalogDao().observeAll() }
     .collectAsState(initial = emptyList())
@@ -211,17 +217,18 @@ internal fun rememberHomeBannerState(
 
   state.isScanning = homeScanning || catalogJob.status == ScanStatus.RUNNING
   state.onStartScan = {
-    if (connections.none { it.protocol == NetworkProtocol.SMB }) {
+    val activeConnections = observedConnections ?: connections
+    if (activeConnections.none { it.protocol == NetworkProtocol.SMB }) {
       onNeedServer()
     } else {
-      HomeImageScanRunner.start(shortsIndex, connections)
+      HomeImageScanRunner.start(shortsIndex, activeConnections)
     }
   }
 
-  val connectionMap = remember(connections) { connections.associateBy { it.id } }
-
-  LaunchedEffect(indexedMedia, catalogDirs, connectionMap) {
+  LaunchedEffect(indexedMedia, observedConnections, catalogDirs) {
     val currentMedia = indexedMedia ?: return@LaunchedEffect
+    val currentConnections = observedConnections ?: return@LaunchedEffect
+    val connectionMap = currentConnections.associateBy { it.id }
     val builtPool = withContext(Dispatchers.IO) {
       val fromIndex = currentMedia.asSequence()
         .filter { MediaKinds.isImage(it.name) && it.serverId in connectionMap }

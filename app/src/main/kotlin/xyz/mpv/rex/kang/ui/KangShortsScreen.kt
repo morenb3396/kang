@@ -351,22 +351,31 @@ internal fun KangShortsScreen() {
   val miniPlayer by koinInject<MiniPlayerStateManager>().state.collectAsState()
   val active = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && !miniPlayer.isPlaybackActive
 
-  Column(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = LocalNavigationBarHeight.current)) {
-    feed.message?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+  Column(
+    Modifier
+      .fillMaxSize()
+      .background(Color.Black)
+      .safeDrawingPadding()
+      .padding(bottom = LocalNavigationBarHeight.current),
+  ) {
+    feed.message?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = Color.White) }
     if (feed.scanning && pages.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (pages.isEmpty()) {
       ShortsToolbar(filter, { model.filter.value = it }, model::refresh, enabled = !feed.loading && !feed.scanning)
       Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
           if (feed.loading || feed.scanning) {
-            CircularProgressIndicator()
-            Text(if (feed.loading) "正在读取 shorts 索引…" else "正在查找指定目录中的图片和视频…")
+            CircularProgressIndicator(color = Color.White)
+            Text(if (feed.loading) "正在读取 shorts 索引…" else "正在查找指定目录中的图片和视频…", color = Color.White)
           } else {
-            Text(when (filter) {
-              ShortsFilter.ALL -> "暂时没有图片或视频"
-              ShortsFilter.VIDEO -> "暂时没有视频"
-              ShortsFilter.IMAGE -> "暂时没有图片"
-            })
+            Text(
+              when (filter) {
+                ShortsFilter.ALL -> "暂时没有图片或视频"
+                ShortsFilter.VIDEO -> "暂时没有视频"
+                ShortsFilter.IMAGE -> "暂时没有图片"
+              },
+              color = Color.White,
+            )
             Button(onClick = model::refresh) { Text("扫描并刷新") }
             TextButton(onClick = MainScreen::requestSettings) { Text("设置 shorts 目录") }
           }
@@ -391,7 +400,7 @@ private fun ShortsToolbar(
 ) {
   val overlay = fileName != null
   val glass = LocalKangGlassMode.current != KangGlassMode.Off
-  val foreground = if (overlay) Color.White else MaterialTheme.colorScheme.onSurface
+  val foreground = Color.White
   var menuOpen by remember { mutableStateOf(false) }
 
   if (!overlay) {
@@ -444,7 +453,7 @@ private fun ShortsToolbar(
   )
   val pillShape = RoundedCornerShape(cornerRadius)
   val pillSurface = if (glass) {
-    Modifier.kangGlass(pillShape, Color(0xFF14131D))
+    Modifier.kangGlass(pillShape, Color(0xFF14131D), darkSurface = true)
   } else {
     Modifier.clip(pillShape).background(Color.Black.copy(alpha = 0.72f))
   }
@@ -742,7 +751,7 @@ private fun ShortsPager(
 @Composable
 private fun ShortsFavorite(favorite: Boolean, mediaLabel: String, onClick: () -> Unit, modifier: Modifier) {
   val shape = MaterialTheme.shapes.extraLarge
-  Surface(modifier.kangGlass(shape, Color.Black.copy(alpha = 0.62f)), color = Color.Transparent, shape = shape, contentColor = Color.White) {
+  Surface(modifier.kangGlass(shape, Color(0xFF14131D), darkSurface = true), color = Color.Transparent, shape = shape, contentColor = Color.White) {
     IconButton(onClick = onClick) {
       Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (favorite) "取消收藏$mediaLabel" else "收藏$mediaLabel")
     }

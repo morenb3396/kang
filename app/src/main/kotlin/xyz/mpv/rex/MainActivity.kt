@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
@@ -61,13 +62,33 @@ import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerDefaults
 import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerStateManager
 import xyz.mpv.rex.ui.browser.LocalNavigationBarHeight
 import xyz.mpv.rex.ui.welcome.WelcomeScreen
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import xyz.mpv.rex.ui.theme.kangAmbientBackground
+import xyz.mpv.rex.ui.theme.kangGlass
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -87,6 +108,24 @@ class MainActivity : FragmentActivity() {
   private val miniPlayerStateManager by inject<MiniPlayerStateManager>()
   private val privacyPreferences by inject<PrivacyPreferences>()
   private val privacyUnlocked = MutableStateFlow(false)
+  private val privacyAuthHint = MutableStateFlow<String?>(null)
+  private val privacyDeviceAuthUnavailable = MutableStateFlow(false)
+  private var isAuthenticating = false
+  private var autoPromptSuppressed = false
+  private var resetSuppressOnNextStart = false
+  private var promptSessionId = 0
+  private var pendingAuthRunnable: Runnable? = null
+  private val appBackgroundListener: () -> Unit = {
+    cancelPendingPrivacyAuth()
+    if (privacyPreferences.biometricLock.get()) {
+      privacyUnlocked.value = false
+      if (!isAuthenticating) {
+        autoPromptSuppressed = false
+        resetSuppressOnNextStart = true
+        privacyAuthHint.value = null
+      }
+    }
+  }
   
   // Create a coroutine scope tied to the activity lifecycle
   private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -104,6 +143,7 @@ class MainActivity : FragmentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    AppBackgroundListeners.register(appBackgroundListener)
     
     PermissionUtils.setMediaAccessLauncher(mediaAccessLauncher)
 
@@ -118,6 +158,8 @@ class MainActivity : FragmentActivity() {
       val privacyEnabled by privacyPreferences.enabled.collectAsState()
       val biometricLock by privacyPreferences.biometricLock.collectAsState()
       val unlocked by privacyUnlocked.collectAsState()
+      val authHint by privacyAuthHint.collectAsState()
+      val deviceAuthUnavailable by privacyDeviceAuthUnavailable.collectAsState()
       LaunchedEffect(privacyEnabled) {
         if (privacyEnabled) {
           window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -140,8 +182,70 @@ class MainActivity : FragmentActivity() {
       MpvexTheme {
         Surface {
           if (biometricLock && !unlocked) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-              androidx.compose.material3.Text("kang 已锁定")
+            Box(
+              Modifier
+                .fillMaxSize()
+                .kangAmbientBackground()
+                .padding(24.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Column(
+                modifier = Modifier
+                  .widthIn(max = 360.dp)
+                  .fillMaxWidth()
+                  .kangGlass(RoundedCornerShape(28.dp), emphasized = true)
+                  .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+              ) {
+                Box(
+                  modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(26.dp),
+                  )
+                }
+                Text(
+                  text = "kang 已锁定",
+                  style = MaterialTheme.typography.titleLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = authHint ?: "请验证设备身份后继续访问",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  textAlign = TextAlign.Center,
+                )
+                FilledTonalButton(
+                  onClick = { authenticatePrivacyLock(force = true) },
+                  shape = CircleShape,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                ) {
+                  Text("点击验证解锁", fontWeight = FontWeight.SemiBold)
+                }
+                if (deviceAuthUnavailable) {
+                  TextButton(
+                    onClick = {
+                      privacyPreferences.biometricLock.set(false)
+                      privacyDeviceAuthUnavailable.value = false
+                      privacyAuthHint.value = null
+                      privacyUnlocked.value = true
+                    },
+                  ) {
+                    Text("设备无锁屏密码，关闭锁定并进入")
+                  }
+                }
+              }
             }
           } else {
             Box(Modifier.fillMaxSize()) {
@@ -156,37 +260,159 @@ class MainActivity : FragmentActivity() {
 
   override fun onStart() {
     super.onStart()
-    if (privacyPreferences.biometricLock.get() && !privacyUnlocked.value) authenticatePrivacyLock()
-    else privacyUnlocked.value = true
+    if (!privacyPreferences.biometricLock.get()) {
+      privacyUnlocked.value = true
+      privacyAuthHint.value = null
+      autoPromptSuppressed = false
+      resetSuppressOnNextStart = false
+    } else if (resetSuppressOnNextStart) {
+      resetSuppressOnNextStart = false
+      autoPromptSuppressed = false
+      isAuthenticating = false
+      privacyAuthHint.value = null
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    schedulePrivacyAuthIfNeeded()
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      schedulePrivacyAuthIfNeeded()
+    }
   }
 
   override fun onStop() {
-    if (privacyPreferences.biometricLock.get()) privacyUnlocked.value = false
+    cancelPendingPrivacyAuth()
     super.onStop()
   }
 
-  private fun authenticatePrivacyLock() {
+  private fun cancelPendingPrivacyAuth() {
+    pendingAuthRunnable?.let { window.decorView.removeCallbacks(it) }
+    pendingAuthRunnable = null
+  }
+
+  private fun schedulePrivacyAuthIfNeeded() {
+    if (!privacyPreferences.biometricLock.get()) {
+      privacyUnlocked.value = true
+      return
+    }
+    if (privacyUnlocked.value || autoPromptSuppressed) return
+    cancelPendingPrivacyAuth()
+    val task = Runnable {
+      pendingAuthRunnable = null
+      if (
+        !isFinishing &&
+        !isDestroyed &&
+        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+        hasWindowFocus() &&
+        !privacyUnlocked.value &&
+        !autoPromptSuppressed
+      ) {
+        // Having window focus after resume confirms no system biometric/PIN prompt is active.
+        isAuthenticating = false
+        authenticatePrivacyLock(force = false)
+      }
+    }
+    pendingAuthRunnable = task
+    // Post slightly after resume/focus so Android SystemUI reliably presents BiometricPrompt.
+    window.decorView.postDelayed(task, 180L)
+  }
+
+  private fun authenticatePrivacyLock(force: Boolean = false) {
+    if (!privacyPreferences.biometricLock.get()) {
+      privacyUnlocked.value = true
+      return
+    }
+    if (privacyUnlocked.value) return
+    if (!force && (isAuthenticating || autoPromptSuppressed)) return
+    cancelPendingPrivacyAuth()
+
+    val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or
+      BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    val canAuth = BiometricManager.from(this).canAuthenticate(authenticators)
+    if (canAuth != BiometricManager.BIOMETRIC_SUCCESS && canAuth != BiometricManager.BIOMETRIC_STATUS_UNKNOWN) {
+      isAuthenticating = false
+      privacyDeviceAuthUnavailable.value =
+        canAuth == BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE ||
+        canAuth == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ||
+        canAuth == BiometricManager.BIOMETRIC_ERROR_UNSUPPORTED
+      privacyAuthHint.value = "未检测到可用的生物识别或锁屏密码，请在系统设置中启用后重试。"
+      autoPromptSuppressed = true
+      return
+    }
+    privacyDeviceAuthUnavailable.value = false
+
+    val sessionId = ++promptSessionId
+    isAuthenticating = true
+    autoPromptSuppressed = false
+    resetSuppressOnNextStart = false
+    privacyAuthHint.value = null
+
     val prompt = BiometricPrompt(
       this,
       androidx.core.content.ContextCompat.getMainExecutor(this),
       object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          if (sessionId != promptSessionId) return
+          isAuthenticating = false
+          autoPromptSuppressed = false
+          resetSuppressOnNextStart = false
+          privacyAuthHint.value = null
           privacyUnlocked.value = true
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+          if (sessionId != promptSessionId) return
+          isAuthenticating = false
+          val isForeground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+          if (!isForeground && errorCode == BiometricPrompt.ERROR_CANCELED) {
+            // Cancelled because the app moved to background; allow automatic re-prompt on return.
+            autoPromptSuppressed = false
+            resetSuppressOnNextStart = true
+            privacyAuthHint.value = null
+            return
+          }
+          autoPromptSuppressed = true
+          resetSuppressOnNextStart = false
+          privacyAuthHint.value = if (
+            errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+            errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+            errorCode == BiometricPrompt.ERROR_CANCELED
+          ) {
+            "验证已取消，点击下方按钮重新验证"
+          } else {
+            errString.toString().ifBlank { "验证未完成，点击下方按钮重试" }
+          }
+        }
+
+        override fun onAuthenticationFailed() {
+          if (sessionId != promptSessionId) return
+          privacyAuthHint.value = "身份验证未通过，请重试"
         }
       },
     )
     val info = BiometricPrompt.PromptInfo.Builder()
       .setTitle("解锁 kang")
       .setSubtitle("验证身份后查看你的媒体库")
-      .setAllowedAuthenticators(
-        BiometricManager.Authenticators.BIOMETRIC_WEAK or
-          BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-      )
+      .setAllowedAuthenticators(authenticators)
       .build()
-    prompt.authenticate(info)
+    try {
+      prompt.authenticate(info)
+    } catch (e: Exception) {
+      Log.w("MainActivity", "Failed to launch BiometricPrompt", e)
+      isAuthenticating = false
+      autoPromptSuppressed = true
+      privacyAuthHint.value = "无法唤起系统验证，请点击下方按钮重试"
+    }
   }
 
   override fun onDestroy() {
+    cancelPendingPrivacyAuth()
+    AppBackgroundListeners.unregister(appBackgroundListener)
     try {
       super.onDestroy()
     } catch (e: Exception) {

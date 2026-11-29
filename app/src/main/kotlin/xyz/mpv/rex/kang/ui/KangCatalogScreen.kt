@@ -23,6 +23,7 @@ import xyz.mpv.rex.ui.browser.LocalNavigationBarHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Favorite
@@ -122,6 +123,7 @@ fun KangCatalogScreen() {
   var type by remember { mutableStateOf<CatalogType?>(null) }
   var favoritesOnly by remember { mutableStateOf(false) }
   var galleryItem by remember { mutableStateOf<CatalogDirectory?>(null) }
+  var galleryMode by remember { mutableStateOf<KangGalleryMode?>(null) }
   var cellularPending by remember { mutableStateOf<NetworkConnection?>(null) }
   var showScanMenu by remember { mutableStateOf(false) }
   val visible = catalog.filter { (!favoritesOnly || it.favorite) && (type == null || it.type == type) }
@@ -353,13 +355,21 @@ fun KangCatalogScreen() {
             onOpen = {
               servers.firstOrNull { it.id == item.serverId }?.let { server ->
                 if (item.type == CatalogType.IMAGES) {
+                  galleryMode = null
                   galleryItem = item
                 } else {
                   backstack.add(NetworkBrowserScreen(server.id, server.name, item.path))
                 }
               }
             },
-            onGallery = if (item.type == CatalogType.MIXED) ({ galleryItem = item }) else null,
+            onManga = if (item.imageCount > 0) ({
+              galleryMode = KangGalleryMode.MANGA
+              galleryItem = item
+            }) else null,
+            onGallery = if (item.type == CatalogType.MIXED) ({
+              galleryMode = null
+              galleryItem = item
+            }) else null,
             onFavorite = { favorite -> scope.launch { database.catalogDao().setFavorite(item.id, favorite) } },
           )
         }
@@ -368,7 +378,16 @@ fun KangCatalogScreen() {
   }
   galleryItem?.let { item ->
     servers.firstOrNull { it.id == item.serverId }?.let { server ->
-      KangImageGallery(server, item.path, repository, onDismiss = { galleryItem = null })
+      KangImageGallery(
+        connection = server,
+        rootPath = item.path,
+        repository = repository,
+        onDismiss = {
+          galleryItem = null
+          galleryMode = null
+        },
+        initialMode = galleryMode,
+      )
     }
   }
   cellularPending?.let { server ->
@@ -392,6 +411,7 @@ private fun CatalogCard(
   connection: NetworkConnection?,
   repository: NetworkRepository,
   onOpen: () -> Unit,
+  onManga: (() -> Unit)?,
   onGallery: (() -> Unit)?,
   onFavorite: (Boolean) -> Unit,
 ) {
@@ -408,7 +428,12 @@ private fun CatalogCard(
         Text(item.path, Modifier.basicMarquee(), maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("${item.imageCount} 张图片 · ${item.videoCount} 个视频")
       }
-      if (onGallery != null) {
+      if (onManga != null && item.availability == CatalogAvailability.AVAILABLE) {
+        IconButton(onClick = onManga) {
+          Icon(Icons.AutoMirrored.Filled.MenuBook, "漫画模式", tint = MaterialTheme.colorScheme.primary)
+        }
+      }
+      if (onGallery != null && item.availability == CatalogAvailability.AVAILABLE) {
         IconButton(onClick = onGallery) {
           Icon(Icons.Default.Image, "查看图片")
         }

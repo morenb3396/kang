@@ -7,6 +7,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,10 +38,13 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -85,7 +90,9 @@ import xyz.mpv.rex.domain.network.SmbMediaReference
 import xyz.mpv.rex.domain.recentlyplayed.repository.RecentlyPlayedRepository
 import xyz.mpv.rex.kang.catalog.MediaKinds
 import xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader
+import xyz.mpv.rex.kang.catalog.filterDuplicateThumbnails
 import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
+import xyz.mpv.rex.kang.catalog.naturalPathComparator
 import xyz.mpv.rex.kang.catalog.shortsFavorites
 import xyz.mpv.rex.kang.player.ShortsFraming
 import xyz.mpv.rex.kang.recording.FlightClockOverlay
@@ -94,6 +101,12 @@ import xyz.mpv.rex.kang.recording.WatchedVideo
 import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.repository.NetworkRepository
+
+enum class KangGalleryMode {
+  GRID,
+  SINGLE,
+  MANGA,
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -104,6 +117,7 @@ fun KangImageGallery(
   onDismiss: () -> Unit,
   directoryImages: List<String>? = null,
   initialImage: String? = null,
+  initialMode: KangGalleryMode? = null,
 ) {
   val history = koinInject<RecentlyPlayedRepository>()
   val flightRecording = koinInject<FlightRecording>()
@@ -116,11 +130,28 @@ fun KangImageGallery(
   DisposableEffect(Unit) {
     onDispose { flightRecording.reportPlayback(galleryFlightOwner, null) }
   }
+
+  val normalizedDirectoryImages = remember(directoryImages) {
+    directoryImages?.let { filterDuplicateThumbnails(it).sortedWith(naturalPathComparator) }
+  }
   var scannedPaths by remember(connection.id, rootPath) { mutableStateOf<List<String>?>(null) }
   var loadFailed by remember(connection.id, rootPath) { mutableStateOf(false) }
-  var selected by remember(initialImage) {
-    mutableStateOf(directoryImages?.indexOf(initialImage)?.takeIf { it >= 0 })
+
+  val files = normalizedDirectoryImages ?: scannedPaths
+
+  var mode by remember(connection.id, rootPath, initialImage, initialMode) {
+    mutableStateOf(
+      initialMode ?: if (initialImage != null) KangGalleryMode.SINGLE else KangGalleryMode.GRID,
+    )
   }
+  var currentPageIndex by remember(connection.id, rootPath, initialImage) {
+    mutableIntStateOf(
+      normalizedDirectoryImages?.indexOf(initialImage)?.takeIf { it >= 0 } ?: 0,
+    )
+  }
+  var mangaHudVisible by remember(mode) { mutableStateOf(true) }
+  var mangaZoomed by remember(mode) { mutableStateOf(false) }
+
   LaunchedEffect(connection.id, rootPath) {
     if (directoryImages == null) {
       try {
@@ -132,12 +163,19 @@ fun KangImageGallery(
       }
     }
   }
+
+  LaunchedEffect(files, initialImage) {
+    if (files != null && initialImage != null && currentPageIndex == 0) {
+      val found = files.indexOf(initialImage)
+      if (found > 0) currentPageIndex = found
+    }
+  }
+
   Dialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
   ) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-      val files = directoryImages ?: scannedPaths
       var activePath by remember { mutableStateOf<String?>(null) }
       var framing by remember { mutableStateOf(ShortsFraming()) }
       var transforming by remember { mutableStateOf(false) }
@@ -145,163 +183,310 @@ fun KangImageGallery(
       if (loadFailed) {
         Text("无法读取图片目录", Modifier.align(Alignment.Center), color = Color.White)
       } else if (files == null) {
-        CircularProgressIndicator(Modifier.align(Alignment.Center))
+        CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
       } else if (files.isEmpty()) {
         Text("目录中没有支持的图片", Modifier.align(Alignment.Center), color = Color.White)
-      } else if (selected == null) {
-        activePath = null
-        LazyVerticalGrid(
-          columns = GridCells.Adaptive(128.dp),
-          modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(top = 60.dp, start = 8.dp, end = 8.dp),
-        ) {
-          itemsIndexed(files, key = { _, path -> path }) { index, path ->
-            RemoteImage(
-              connection,
-              path,
-              repository,
-              512,
-              Modifier.padding(4.dp).aspectRatio(1f).clickable { selected = index },
-              thumbnail = true,
-            )
-          }
-        }
       } else {
-        val pager = rememberPagerState(initialPage = selected!!.coerceIn(files.indices), pageCount = { files.size })
-        LaunchedEffect(pager.settledPage, files) {
-          framing = ShortsFraming()
-          activePath = files.getOrNull(pager.settledPage)
-        }
-        HorizontalPager(
-          state = pager,
-          userScrollEnabled = files.size > 1 && !framing.isZoomed && !transforming,
-          beyondViewportPageCount = 1,
-          modifier = Modifier.fillMaxSize(),
-        ) { page ->
-          val pagePath = files[page]
-          val isCurrent = page == pager.settledPage
-          ZoomableRemoteImage(
-            connection = connection,
-            path = pagePath,
-            repository = repository,
-            viewing = isCurrent,
-            framing = if (isCurrent) framing else ShortsFraming(),
-            onTransform = { transform -> if (isCurrent) framing = transform(framing) },
-            onTransforming = { if (isCurrent) transforming = it },
-            onDisplayed = if (isCurrent) {
-              {
-                val uri = SmbMediaReference(connection.id, pagePath).toUri().toString()
-                val name = pagePath.substringAfterLast('/')
+        when (mode) {
+          KangGalleryMode.GRID -> {
+            activePath = null
+            LazyVerticalGrid(
+              columns = GridCells.Adaptive(128.dp),
+              modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(top = 60.dp, start = 8.dp, end = 8.dp),
+            ) {
+              itemsIndexed(files, key = { _, path -> path }) { index, path ->
+                RemoteImage(
+                  connection,
+                  path,
+                  repository,
+                  512,
+                  Modifier
+                    .padding(4.dp)
+                    .aspectRatio(1f)
+                    .clickable {
+                      currentPageIndex = index
+                      mode = KangGalleryMode.SINGLE
+                    },
+                  thumbnail = true,
+                )
+              }
+            }
+          }
+
+          KangGalleryMode.SINGLE -> {
+            val pager = rememberPagerState(
+              initialPage = currentPageIndex.coerceIn(files.indices),
+              pageCount = { files.size },
+            )
+            LaunchedEffect(pager.settledPage, files) {
+              framing = ShortsFraming()
+              currentPageIndex = pager.settledPage.coerceIn(files.indices)
+              activePath = files.getOrNull(currentPageIndex)
+            }
+            HorizontalPager(
+              state = pager,
+              userScrollEnabled = files.size > 1 && !framing.isZoomed && !transforming,
+              beyondViewportPageCount = 1,
+              modifier = Modifier.fillMaxSize(),
+            ) { page ->
+              val pagePath = files[page]
+              val isCurrent = page == pager.settledPage
+              ZoomableRemoteImage(
+                connection = connection,
+                path = pagePath,
+                repository = repository,
+                viewing = isCurrent,
+                framing = if (isCurrent) framing else ShortsFraming(),
+                onTransform = { transform -> if (isCurrent) framing = transform(framing) },
+                onTransforming = { if (isCurrent) transforming = it },
+                onDisplayed = if (isCurrent) {
+                  {
+                    val uri = SmbMediaReference(connection.id, pagePath).toUri().toString()
+                    val name = pagePath.substringAfterLast('/')
+                    flightRecording.reportPlayback(galleryFlightOwner, WatchedVideo(uri, name))
+                    history.addRecentlyPlayed(
+                      filePath = uri,
+                      fileName = name,
+                      launchSource = "smb_image",
+                    )
+                  }
+                } else null,
+              )
+            }
+          }
+
+          KangGalleryMode.MANGA -> {
+            KangMangaReader(
+              connection = connection,
+              files = files,
+              initialPage = currentPageIndex,
+              repository = repository,
+              hudVisible = mangaHudVisible,
+              zoomed = mangaZoomed,
+              onZoomChange = { mangaZoomed = it },
+              onToggleHud = { mangaHudVisible = !mangaHudVisible },
+              onPageChanged = { idx, path ->
+                currentPageIndex = idx
+                activePath = path
+              },
+              onPageSettled = { _, path ->
+                val uri = SmbMediaReference(connection.id, path).toUri().toString()
+                val name = path.substringAfterLast('/')
                 flightRecording.reportPlayback(galleryFlightOwner, WatchedVideo(uri, name))
                 history.addRecentlyPlayed(
                   filePath = uri,
                   fileName = name,
-                  launchSource = "smb_image",
+                  launchSource = "smb_manga",
                 )
-              }
-            } else null,
-          )
+              },
+            )
+          }
         }
       }
 
-      // Sleek Liquid Glass top bar: filename pill on left, reset-zoom / favorite / close on right.
-      Row(
+      val showTopBar = mode != KangGalleryMode.MANGA || mangaHudVisible
+      val canSwitchModes = (files?.size ?: 0) > 1
+      val isZoomedNow = (mode == KangGalleryMode.SINGLE && framing.isZoomed) ||
+        (mode == KangGalleryMode.MANGA && mangaZoomed)
+
+      AnimatedVisibility(
+        visible = showTopBar,
+        enter = fadeIn() + slideInVertically { -it / 2 },
+        exit = fadeOut() + slideOutVertically { -it / 2 },
         modifier = Modifier
           .align(Alignment.TopCenter)
           .fillMaxWidth()
           .safeDrawingPadding()
-          .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+          .padding(horizontal = 12.dp, vertical = 10.dp),
       ) {
-        val currentName = activePath?.substringAfterLast('/')
-        if (currentName != null) {
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .clip(CircleShape)
-              .background(Color.Black.copy(alpha = 0.48f))
-              .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-              .padding(horizontal = 14.dp, vertical = 8.dp),
-          ) {
-            Text(
-              text = currentName,
-              modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-              color = Color.White,
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          val headerText = when {
+            activePath != null -> activePath!!.substringAfterLast('/')
+            files != null && files.isNotEmpty() -> {
+              val folderLabel = rootPath.trimEnd('/').substringAfterLast('/').ifBlank { "图片" }
+              "$folderLabel · ${files.size} 张"
+            }
+            else -> null
           }
-        } else {
-          Box(Modifier.weight(1f))
-        }
-
-        AnimatedVisibility(visible = framing.isZoomed, enter = fadeIn(), exit = fadeOut()) {
-          Surface(
-            onClick = { framing = ShortsFraming() },
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.56f),
-            contentColor = Color.White,
-          ) {
-            Text(
-              "还原",
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            )
+          if (headerText != null) {
+            Box(
+              modifier = Modifier
+                .weight(1f)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.50f))
+                .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                .padding(horizontal = 13.dp, vertical = 8.dp),
+            ) {
+              Text(
+                text = headerText,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          } else {
+            Box(Modifier.weight(1f))
           }
-        }
 
-        activePath?.let { path ->
-          val uri = remember(connection.id, path) { SmbMediaReference(connection.id, path).toUri().toString() }
-          val isFav = uri in favorites
-          val heartScale by animateFloatAsState(
-            targetValue = if (isFav) 1.12f else 1f,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-            label = "galleryFavScale",
-          )
-          Box(
-            modifier = Modifier
-              .size(38.dp)
-              .clip(CircleShape)
-              .background(Color.Black.copy(alpha = 0.48f))
-              .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-              .clickable(role = Role.Button) {
+          AnimatedVisibility(visible = isZoomedNow, enter = fadeIn(), exit = fadeOut()) {
+            Surface(
+              onClick = {
+                framing = ShortsFraming()
+                mangaZoomed = false
+              },
+              shape = CircleShape,
+              color = Color.Black.copy(alpha = 0.56f),
+              contentColor = Color.White,
+            ) {
+              Text(
+                "还原",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+              )
+            }
+          }
+
+          if (canSwitchModes) {
+            when (mode) {
+              KangGalleryMode.GRID, KangGalleryMode.SINGLE -> {
+                GalleryGlassPillButton(
+                  icon = Icons.AutoMirrored.Filled.MenuBook,
+                  label = "漫画",
+                  onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    framing = ShortsFraming()
+                    mangaZoomed = false
+                    mangaHudVisible = true
+                    mode = KangGalleryMode.MANGA
+                  },
+                )
+              }
+
+              KangGalleryMode.MANGA -> {
+                GalleryGlassPillButton(
+                  icon = Icons.Default.Photo,
+                  label = "单页",
+                  onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    mangaZoomed = false
+                    mode = KangGalleryMode.SINGLE
+                  },
+                )
+                GalleryGlassCircleButton(
+                  icon = Icons.Default.GridView,
+                  contentDescription = "网格预览",
+                  onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    mangaZoomed = false
+                    mode = KangGalleryMode.GRID
+                  },
+                )
+              }
+            }
+          }
+
+          activePath?.let { path ->
+            val uri = remember(connection.id, path) { SmbMediaReference(connection.id, path).toUri().toString() }
+            val isFav = uri in favorites
+            val heartScale by animateFloatAsState(
+              targetValue = if (isFav) 1.12f else 1f,
+              animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+              label = "galleryFavScale",
+            )
+            GalleryGlassCircleButton(
+              icon = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+              contentDescription = if (isFav) "取消收藏" else "收藏图片",
+              tint = if (isFav) Color(0xFFFF4D6D) else Color.White,
+              iconScale = heartScale,
+              onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 val current = favoritesPref.get()
                 favoritesPref.set(if (uri in current) current - uri else current + uri)
               },
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-              contentDescription = if (isFav) "取消收藏" else "收藏图片",
-              tint = if (isFav) Color(0xFFFF4D6D) else Color.White,
-              modifier = Modifier
-                .size(20.dp)
-                .graphicsLayer { scaleX = heartScale; scaleY = heartScale },
             )
           }
-        }
 
-        Box(
-          modifier = Modifier
-            .size(38.dp)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.48f))
-            .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-            .clickable(role = Role.Button) {
-              if (selected != null && directoryImages == null) selected = null else onDismiss()
+          GalleryGlassCircleButton(
+            icon = Icons.Default.Close,
+            contentDescription = "关闭",
+            onClick = {
+              if (mode == KangGalleryMode.SINGLE && directoryImages == null && initialMode != KangGalleryMode.MANGA) {
+                mode = KangGalleryMode.GRID
+              } else {
+                onDismiss()
+              }
             },
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(Icons.Default.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(20.dp))
+          )
         }
       }
 
       FlightClockOverlay()
     }
+  }
+}
+
+@Composable
+private fun GalleryGlassPillButton(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  label: String,
+  onClick: () -> Unit,
+) {
+  Row(
+    modifier = Modifier
+      .clip(CircleShape)
+      .background(Color.Black.copy(alpha = 0.50f))
+      .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+      .clickable(role = Role.Button, onClick = onClick)
+      .padding(horizontal = 11.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
+  ) {
+    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+    Text(
+      label,
+      color = Color.White,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.SemiBold,
+    )
+  }
+}
+
+@Composable
+private fun GalleryGlassCircleButton(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  contentDescription: String,
+  tint: Color = Color.White,
+  iconScale: Float = 1f,
+  onClick: () -> Unit,
+) {
+  Box(
+    modifier = Modifier
+      .size(36.dp)
+      .clip(CircleShape)
+      .background(Color.Black.copy(alpha = 0.50f))
+      .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+      .clickable(role = Role.Button, onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = contentDescription,
+      tint = tint,
+      modifier = Modifier
+        .size(19.dp)
+        .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+    )
   }
 }
 
@@ -500,5 +685,5 @@ private suspend fun collectImages(
     }
   }
   visit(root)
-  return result.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it })
+  return filterDuplicateThumbnails(result).sortedWith(naturalPathComparator)
 }

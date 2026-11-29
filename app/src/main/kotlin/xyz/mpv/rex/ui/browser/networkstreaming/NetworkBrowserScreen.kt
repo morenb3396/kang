@@ -3,8 +3,10 @@ package xyz.mpv.rex.ui.browser.networkstreaming
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,10 +14,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.CircularProgressIndicator
@@ -24,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -59,6 +65,8 @@ import kotlinx.serialization.Serializable
 import androidx.compose.foundation.layout.fillMaxHeight
 import xyz.mpv.rex.ui.browser.components.FastScrollbar
 import xyz.mpv.rex.kang.catalog.MediaKinds
+import xyz.mpv.rex.kang.catalog.naturalPathComparator
+import xyz.mpv.rex.kang.ui.KangGalleryMode
 import xyz.mpv.rex.kang.ui.KangImageGallery
 import xyz.mpv.rex.kang.ui.RemoteImage
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -90,8 +98,13 @@ data class NetworkBrowserScreen(
 
     val filesState = viewModel.items.collectAsState()
     val files = filesState.value
-    val images = remember(files) { files.filter { !it.isDirectory && MediaKinds.isImage(it.name) } }
+    val images = remember(files) {
+      files
+        .filter { !it.isDirectory && MediaKinds.isImage(it.name) }
+        .sortedWith { a, b -> naturalPathComparator.compare(a.path, b.path) }
+    }
     var selectedImage by remember(connectionId, currentPath) { mutableStateOf<NetworkFile?>(null) }
+    var galleryLaunchMode by remember(connectionId, currentPath) { mutableStateOf<KangGalleryMode?>(null) }
     val repository = org.koin.compose.koinInject<NetworkRepository>()
     val isLoading by viewModel.isLoading.collectAsState()
     val uiSettings by viewModel.uiSettings.collectAsState()
@@ -158,7 +171,16 @@ data class NetworkBrowserScreen(
         onVideoClick = { video ->
           viewModel.playVideo(video)
         },
-        onImageClick = { selectedImage = it },
+        onImageClick = {
+          galleryLaunchMode = KangGalleryMode.SINGLE
+          selectedImage = it
+        },
+        onMangaModeClick = {
+          images.firstOrNull()?.let { first ->
+            galleryLaunchMode = KangGalleryMode.MANGA
+            selectedImage = first
+          }
+        },
         modifier = Modifier.padding(padding),
       )
     }
@@ -173,9 +195,13 @@ data class NetworkBrowserScreen(
           connection = it,
           rootPath = currentPath,
           repository = repository,
-          onDismiss = { selectedImage = null },
+          onDismiss = {
+            selectedImage = null
+            galleryLaunchMode = null
+          },
           directoryImages = images.map(NetworkFile::path),
           initialImage = image.path,
+          initialMode = galleryLaunchMode,
         )
       }
     }
@@ -202,6 +228,7 @@ private fun NetworkBrowserContent(
   onFolderClick: (NetworkFile) -> Unit,
   onVideoClick: (NetworkFile) -> Unit,
   onImageClick: (NetworkFile) -> Unit,
+  onMangaModeClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   // Load connection details
@@ -343,12 +370,43 @@ private fun NetworkBrowserContent(
             }
             if (images.isNotEmpty()) {
               item {
-                Text(
-                  "图片",
-                  style = MaterialTheme.typography.titleMedium,
-                  color = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
-                )
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Text(
+                    "图片 (${images.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  Surface(
+                    onClick = onMangaModeClick,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Icon(
+                        Icons.AutoMirrored.Filled.MenuBook,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                      )
+                      Text(
+                        "漫画模式",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                      )
+                    }
+                  }
+                }
               }
               items(images, key = { it.path }) { image ->
                 ListItem(

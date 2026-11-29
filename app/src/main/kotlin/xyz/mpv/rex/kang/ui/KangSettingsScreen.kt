@@ -2,8 +2,10 @@ package xyz.mpv.rex.kang.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
@@ -155,7 +157,20 @@ fun KangSettingsScreen(onBack: (() -> Unit)? = null) {
     }
     SettingsCard(Icons.Default.Lock, "隐私保护") {
       SettingSwitch("隐藏最近任务预览", "启用后系统截图与最近任务预览会被屏蔽", enabled) { privacy.enabled.set(it) }
-      SettingSwitch("生物识别锁", "每次重新进入 kang 时验证设备身份", biometric) { privacy.biometricLock.set(it) }
+      SettingSwitch("生物识别锁", "每次重新进入 kang 时验证设备身份", biometric) { wantEnable ->
+        if (wantEnable) {
+          val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+          val canAuth = BiometricManager.from(context).canAuthenticate(authenticators)
+          if (canAuth == BiometricManager.BIOMETRIC_SUCCESS || canAuth == BiometricManager.BIOMETRIC_STATUS_UNKNOWN) {
+            privacy.biometricLock.set(true)
+          } else {
+            Toast.makeText(context, "当前设备未设置锁屏密码或生物识别，无法开启", Toast.LENGTH_SHORT).show()
+          }
+        } else {
+          privacy.biometricLock.set(false)
+        }
+      }
       SettingSwitch("保留观看历史", "关闭后隐藏观看历史和起飞记录，并取消正在进行的记录", keepHistory) {
         privacy.keepHistory.set(it)
         if (!it) recording.cancel()

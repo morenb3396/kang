@@ -1,7 +1,9 @@
 package xyz.mpv.rex.ui.browser
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.os.Build
+import androidx.core.view.WindowCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -52,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -62,9 +65,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -224,8 +229,29 @@ object MainScreen : Screen {
     val hideNavigationBar by _shouldHideNavigationBar.collectAsState()
     val glassEnabled = LocalKangGlassMode.current != KangGlassMode.Off
     val navigationBackdrop = rememberKangBackdrop()
+    val isShortsTab = shortsIdx != -1 && selectedTab == shortsIdx
     // The native video surface already has its own presentation path.
-    val frostNavigation = glassEnabled && !hideNavigationBar && selectedTab != shortsIdx && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val frostNavigation = glassEnabled && !hideNavigationBar && !isShortsTab && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    // Force light-on-dark system bar icons on the immersive black Shorts tab, and restore on leave.
+    val view = LocalView.current
+    val themeIsLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    DisposableEffect(isShortsTab, themeIsLight, view) {
+      val window = (view.context as? Activity)?.window
+      if (window != null) {
+        val controller = WindowCompat.getInsetsController(window, view)
+        val wantLightBars = !isShortsTab && themeIsLight
+        controller.isAppearanceLightStatusBars = wantLightBars
+        controller.isAppearanceLightNavigationBars = wantLightBars
+      }
+      onDispose {
+        if (isShortsTab && window != null) {
+          val controller = WindowCompat.getInsetsController(window, view)
+          controller.isAppearanceLightStatusBars = themeIsLight
+          controller.isAppearanceLightNavigationBars = themeIsLight
+        }
+      }
+    }
 
     // Update persistent state whenever tab changes
     LaunchedEffect(selectedTab) {
@@ -246,8 +272,8 @@ object MainScreen : Screen {
 
     // Scaffold with bottom navigation bar
     Scaffold(
-      modifier = Modifier.fillMaxSize(),
-      containerColor = Color.Transparent,
+      modifier = Modifier.fillMaxSize().then(if (isShortsTab) Modifier.background(Color.Black) else Modifier),
+      containerColor = if (isShortsTab) Color.Black else Color.Transparent,
       bottomBar = {
         // Animated bottom navigation bar with slide animations
         AnimatedVisibility(
@@ -264,6 +290,16 @@ object MainScreen : Screen {
             val barFrame = if (glassEnabled) {
               Modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
             } else Modifier
+            val activeAccent by animateColorAsState(
+              targetValue = if (isShortsTab) Color.White else MaterialTheme.colorScheme.primary,
+              animationSpec = tween(200),
+              label = "navActiveAccent",
+            )
+            val inactiveTint by animateColorAsState(
+              targetValue = if (isShortsTab) Color.White.copy(alpha = 0.56f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+              animationSpec = tween(200),
+              label = "navInactiveTint",
+            )
             Box(Modifier.fillMaxWidth().then(barFrame), contentAlignment = Alignment.Center) {
               val dockContent: @Composable () -> Unit = {
                 BoxWithConstraints(
@@ -289,7 +325,7 @@ object MainScreen : Screen {
                       .offset(x = indicatorOffset, y = (-5).dp)
                       .width(indicatorWidth)
                       .height(3.dp)
-                      .background(MaterialTheme.colorScheme.primary, CircleShape),
+                      .background(activeAccent, CircleShape),
                   )
                   Row(
                     modifier = Modifier.fillMaxSize(),
@@ -300,11 +336,7 @@ object MainScreen : Screen {
                       val interactionSource = remember { MutableInteractionSource() }
                       val pressed by interactionSource.collectIsPressedAsState()
                       val tint by animateColorAsState(
-                        targetValue = if (isSelected) {
-                          MaterialTheme.colorScheme.primary
-                        } else {
-                          MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                        },
+                        targetValue = if (isSelected) activeAccent else inactiveTint,
                         animationSpec = tween(durationMillis = 180),
                         label = "navTabTint",
                       )
@@ -378,7 +410,9 @@ object MainScreen : Screen {
                     .fillMaxWidth()
                     .kangGlass(
                       shape = RoundedCornerShape(30.dp),
+                      base = if (isShortsTab) Color(0xFF141418) else MaterialTheme.colorScheme.surfaceContainer,
                       backdrop = navigationBackdrop.takeIf { frostNavigation },
+                      darkSurface = isShortsTab,
                     ),
                 ) {
                   dockContent()
@@ -386,8 +420,8 @@ object MainScreen : Screen {
               } else {
                 Surface(
                   modifier = Modifier.fillMaxWidth(),
-                  color = MaterialTheme.colorScheme.surfaceContainer,
-                  tonalElevation = 2.dp,
+                  color = if (isShortsTab) Color(0xFF101014) else MaterialTheme.colorScheme.surfaceContainer,
+                  tonalElevation = if (isShortsTab) 0.dp else 2.dp,
                 ) {
                   Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
                     Box(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
@@ -401,7 +435,8 @@ object MainScreen : Screen {
         }
     ) { _ ->
       val recordBackdrop = if (frostNavigation) Modifier.recordKangBackdrop(navigationBackdrop) else Modifier
-      Box(modifier = Modifier.fillMaxSize().then(recordBackdrop).kangAmbientBackground()) {
+      val rootBg = if (isShortsTab) Modifier.background(Color.Black) else Modifier.kangAmbientBackground()
+      Box(modifier = Modifier.fillMaxSize().then(recordBackdrop).then(rootBg)) {
         AnimatedContent(
           targetState = selectedTab,
           transitionSpec = {

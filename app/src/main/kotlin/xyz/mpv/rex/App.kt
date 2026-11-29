@@ -1,15 +1,18 @@
 package xyz.mpv.rex
 
+import android.app.Activity
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.database.ContentObserver
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
+import java.util.concurrent.CopyOnWriteArraySet
 import xyz.mpv.rex.database.repository.VideoMetadataCacheRepository
 import xyz.mpv.rex.database.repository.HybridMediaIndexRepository
 import xyz.mpv.rex.repository.NetworkRepository
@@ -41,6 +44,7 @@ class App : Application() {
   private val networkRepository: NetworkRepository by inject()
   private val mediaStoreInvalidations = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
   private val rootInvalidations = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+  private var startedActivityCount = 0
 
   override fun attachBaseContext(base: Context) {
     super.attachBaseContext(xyz.mpv.rex.utils.locale.LocaleHelper.wrapContext(base))
@@ -48,6 +52,7 @@ class App : Application() {
 
   override fun onCreate() {
     super.onCreate()
+    registerForegroundTracker()
 
     // Initialize Koin
     startKoin {
@@ -132,5 +137,42 @@ class App : Application() {
       storageFilter,
       ContextCompat.RECEIVER_EXPORTED,
     )
+  }
+
+  private fun registerForegroundTracker() {
+    registerActivityLifecycleCallbacks(
+      object : ActivityLifecycleCallbacks {
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityStarted(activity: Activity) {
+          startedActivityCount += 1
+        }
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) {
+          startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+          if (startedActivityCount == 0 && !activity.isChangingConfigurations) {
+            AppBackgroundListeners.notifyBackgrounded()
+          }
+        }
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+      },
+    )
+  }
+}
+
+internal object AppBackgroundListeners {
+  private val listeners = CopyOnWriteArraySet<() -> Unit>()
+
+  fun register(listener: () -> Unit) {
+    listeners.add(listener)
+  }
+
+  fun unregister(listener: () -> Unit) {
+    listeners.remove(listener)
+  }
+
+  fun notifyBackgrounded() {
+    listeners.forEach { it() }
   }
 }
