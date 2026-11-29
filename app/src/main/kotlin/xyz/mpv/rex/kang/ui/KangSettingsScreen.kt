@@ -7,11 +7,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -21,18 +26,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.FlowRow
 import xyz.mpv.rex.ui.browser.LocalNavigationBarHeight
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -40,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -106,30 +111,45 @@ fun KangSettingsScreen(onBack: (() -> Unit)? = null) {
 
   Column(
     modifier = Modifier.fillMaxSize().safeDrawingPadding()
-      .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 28.dp)
-      .padding(bottom = LocalNavigationBarHeight.current),
-    verticalArrangement = Arrangement.spacedBy(20.dp),
+      .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)
+      .padding(bottom = LocalNavigationBarHeight.current + 16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
       if (onBack != null) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
       }
-      Text("设置", style = MaterialTheme.typography.displaySmall)
+      Text("设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
     }
-    OutlinedButton(onClick = { backstack.add(KangSettingsSearchRoute) }, modifier = Modifier.fillMaxWidth()) {
-      Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
-      Text("搜索设置")
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .kangGlass(CircleShape)
+        .clickable(role = Role.Button) { backstack.add(KangSettingsSearchRoute) }
+        .padding(horizontal = 16.dp, vertical = 13.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+      Text("搜索设置", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     SettingsCard(Icons.Default.Settings, "应用与播放") {
       Column {
-        kangSettingsSections.forEach { section ->
+        kangSettingsSections.forEachIndexed { index, section ->
           ListItem(
-            headlineContent = { Text(section.title) },
+            headlineContent = { Text(section.title, fontWeight = FontWeight.Medium) },
             supportingContent = { Text(section.summary) },
+            trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.clip(MaterialTheme.shapes.medium)
+            modifier = Modifier.clip(RoundedCornerShape(14.dp))
               .clickable(role = Role.Button) { backstack.add(section.route) },
           )
+          if (index < kangSettingsSections.lastIndex) {
+            HorizontalDivider(
+              modifier = Modifier.padding(horizontal = 12.dp),
+              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+            )
+          }
         }
       }
     }
@@ -140,26 +160,54 @@ fun KangSettingsScreen(onBack: (() -> Unit)? = null) {
         privacy.keepHistory.set(it)
         if (!it) recording.cancel()
       }
-      Button(onClick = { confirmClear = true }) {
-        Icon(Icons.Default.DeleteSweep, contentDescription = null)
-        Text("清空观看历史", modifier = Modifier.padding(start = 8.dp))
+      FilledTonalButton(
+        onClick = { confirmClear = true },
+        shape = CircleShape,
+        colors = ButtonDefaults.filledTonalButtonColors(
+          containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f),
+          contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text("清空观看历史", modifier = Modifier.padding(start = 8.dp), fontWeight = FontWeight.SemiBold)
       }
     }
     SettingsCard(Icons.Outlined.VideoLibrary, "shorts 目录") {
       KangShortsDirectorySettings(networkRepository)
     }
-    SettingsCard(Icons.Default.Lock, "服务器配置") {
-      Text("导出文件不包含任何密码；导入后需要为每个服务器重新填写密码。")
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(onClick = { exportLauncher.launch("kang-servers.json") }) { Text("导出 JSON") }
-        Button(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) }) { Text("导入 JSON") }
+    SettingsCard(Icons.Default.Storage, "服务器配置") {
+      Text(
+        "导出文件不包含任何密码；导入后需要为每个服务器重新填写密码。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        FilledTonalButton(
+          onClick = { exportLauncher.launch("kang-servers.json") },
+          shape = CircleShape,
+          modifier = Modifier.weight(1f),
+        ) { Text("导出 JSON", fontWeight = FontWeight.SemiBold) }
+        FilledTonalButton(
+          onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
+          shape = CircleShape,
+          modifier = Modifier.weight(1f),
+        ) { Text("导入 JSON", fontWeight = FontWeight.SemiBold) }
       }
     }
     SettingsCard(Icons.Default.Info, "关于 kang") {
-      Text("基于 REX Player 修改，使用 Apache License 2.0。Kang 不会把 SMB 密码或缩略图写入普通文件。")
-      Button(onClick = {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mpvRex/REX-Player")))
-      }) { Text("查看上游项目与许可证") }
+      Text(
+        "基于 REX Player 修改，使用 Apache License 2.0。Kang 不会把 SMB 密码或缩略图写入普通文件。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      FilledTonalButton(
+        onClick = {
+          context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mpvRex/REX-Player")))
+        },
+        shape = CircleShape,
+        modifier = Modifier.fillMaxWidth(),
+      ) { Text("查看上游项目与许可证", fontWeight = FontWeight.SemiBold) }
     }
   }
   if (confirmClear) {
@@ -196,14 +244,14 @@ fun KangSettingsScreen(onBack: (() -> Unit)? = null) {
 @Composable
 private fun SettingsCard(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, content: @Composable ColumnScope.() -> Unit) {
   Card(
-    modifier = Modifier.kangGlass(MaterialTheme.shapes.extraLarge),
+    modifier = Modifier.kangGlass(RoundedCornerShape(26.dp)),
     colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-    shape = MaterialTheme.shapes.extraLarge,
+    shape = RoundedCornerShape(26.dp),
   ) {
-    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        Text(title, style = MaterialTheme.typography.titleLarge)
+    Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
       }
       content()
     }

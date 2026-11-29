@@ -5,11 +5,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,17 +33,23 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -114,6 +123,7 @@ fun KangCatalogScreen() {
   var favoritesOnly by remember { mutableStateOf(false) }
   var galleryItem by remember { mutableStateOf<CatalogDirectory?>(null) }
   var cellularPending by remember { mutableStateOf<NetworkConnection?>(null) }
+  var showScanMenu by remember { mutableStateOf(false) }
   val visible = catalog.filter { (!favoritesOnly || it.favorite) && (type == null || it.type == type) }
   val favoriteMedia = remember(savedMedia, type) {
     savedMedia.sorted().mapNotNull { saved ->
@@ -122,33 +132,139 @@ fun KangCatalogScreen() {
       if (type == null || type == fileType) saved to reference else null
     }
   }
+  val navHeight = LocalNavigationBarHeight.current
 
-  Column(Modifier.fillMaxSize().safeDrawingPadding()
-    .padding(bottom = LocalNavigationBarHeight.current)
-    .padding(horizontal = 16.dp, vertical = 24.dp)) {
-    Text("收藏", style = MaterialTheme.typography.displaySmall)
-    Text("扫描并归纳 Samba 中的图片与视频目录", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    FlowRow(
-      Modifier.fillMaxWidth().padding(top = 16.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
+  Column(
+    Modifier
+      .fillMaxSize()
+      .safeDrawingPadding()
+      .padding(horizontal = 16.dp)
+      .padding(top = 14.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      FilterChip(favoritesOnly, { favoritesOnly = !favoritesOnly }, label = { Text("已收藏") })
-      FilterChip(type == CatalogType.IMAGES, { type = type.toggle(CatalogType.IMAGES) }, label = { Text("纯图片") })
-      FilterChip(type == CatalogType.VIDEOS, { type = type.toggle(CatalogType.VIDEOS) }, label = { Text("纯视频") })
-      FilterChip(type == CatalogType.MIXED, { type = type.toggle(CatalogType.MIXED) }, label = { Text("混合") })
+      Column(modifier = Modifier.weight(1f)) {
+        Text("收藏", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(
+          "已归纳 ${catalog.size} 个目录 · 收藏 ${savedMedia.size} 个文件",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      if (servers.isNotEmpty()) {
+        Box {
+          Surface(
+            onClick = {
+              if (servers.size == 1) {
+                val server = servers.first()
+                if (scanCoordinator.isOnUnmeteredLocalNetwork()) scanCoordinator.start(server)
+                else cellularPending = server
+              } else {
+                showScanMenu = true
+              }
+            },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.86f),
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+              Text(
+                if (servers.size == 1) "扫描目录" else "选择扫描",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+          }
+          DropdownMenu(expanded = showScanMenu, onDismissRequest = { showScanMenu = false }) {
+            servers.forEach { server ->
+              DropdownMenuItem(
+                text = { Text("扫描 ${server.name}") },
+                leadingIcon = { Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                  showScanMenu = false
+                  if (scanCoordinator.isOnUnmeteredLocalNetwork()) scanCoordinator.start(server)
+                  else cellularPending = server
+                },
+              )
+            }
+          }
+        }
+      }
     }
+
+    Row(
+      Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState())
+        .padding(top = 12.dp, bottom = 10.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+      )
+      FilterChip(
+        selected = !favoritesOnly && type == null,
+        onClick = { favoritesOnly = false; type = null },
+        label = { Text("全部") },
+        shape = CircleShape,
+        colors = chipColors,
+      )
+      FilterChip(
+        selected = favoritesOnly,
+        onClick = { favoritesOnly = !favoritesOnly },
+        label = { Text("已收藏") },
+        shape = CircleShape,
+        colors = chipColors,
+      )
+      FilterChip(
+        selected = type == CatalogType.IMAGES,
+        onClick = { type = type.toggle(CatalogType.IMAGES) },
+        label = { Text("纯图片") },
+        shape = CircleShape,
+        colors = chipColors,
+      )
+      FilterChip(
+        selected = type == CatalogType.VIDEOS,
+        onClick = { type = type.toggle(CatalogType.VIDEOS) },
+        label = { Text("纯视频") },
+        shape = CircleShape,
+        colors = chipColors,
+      )
+      FilterChip(
+        selected = type == CatalogType.MIXED,
+        onClick = { type = type.toggle(CatalogType.MIXED) },
+        label = { Text("混合") },
+        shape = CircleShape,
+        colors = chipColors,
+      )
+    }
+
     if (scanJob.status == ScanStatus.RUNNING || scanJob.status == ScanStatus.PAUSED) {
-      Card(
-        Modifier.fillMaxWidth().padding(top = 12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+      Box(
+        Modifier
+          .fillMaxWidth()
+          .padding(bottom = 10.dp)
+          .kangGlass(shape = RoundedCornerShape(24.dp), emphasized = true),
       ) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-          CircularProgressIndicator(Modifier.padding(end = 12.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+          CircularProgressIndicator(Modifier.padding(end = 12.dp).size(24.dp), strokeWidth = 2.5.dp)
           Column(Modifier.weight(1f)) {
-            Text(if (scanJob.status == ScanStatus.PAUSED) "扫描已暂停" else "正在扫描")
-            Text(scanJob.currentPath.ifBlank { "准备目录…" }, maxLines = 1, color = MaterialTheme.colorScheme.onPrimaryContainer)
-            Text("已访问 ${scanJob.visitedDirectories} 个目录 · 归纳 ${scanJob.discoveredDirectories} 个")
+            Text(
+              if (scanJob.status == ScanStatus.PAUSED) "扫描已暂停" else "正在扫描",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(scanJob.currentPath.ifBlank { "准备目录…" }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("已访问 ${scanJob.visitedDirectories} 个目录 · 归纳 ${scanJob.discoveredDirectories} 个", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
           }
           IconButton(onClick = { if (scanJob.status == ScanStatus.PAUSED) scanner.resume() else scanner.pause() }) {
             Icon(if (scanJob.status == ScanStatus.PAUSED) Icons.Default.PlayArrow else Icons.Default.Pause, "暂停或继续")
@@ -157,64 +273,74 @@ fun KangCatalogScreen() {
         }
       }
     }
-    FlowRow(
-      Modifier.fillMaxWidth().padding(vertical = 12.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      servers.forEach { server ->
-        AssistChip(
-          onClick = {
-            if (scanCoordinator.isOnUnmeteredLocalNetwork()) scanCoordinator.start(server)
-            else cellularPending = server
-          },
-          label = { Text("扫描 ${server.name}") },
-          leadingIcon = { Icon(Icons.Default.Refresh, null) },
-        )
-      }
-    }
+
     if (visible.isEmpty() && favoriteMedia.isEmpty()) {
-      Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          Icon(Icons.Default.Folder, null, tint = MaterialTheme.colorScheme.primary)
-          Text(if (servers.isEmpty()) "请先在首页添加 Samba 服务器" else "选择上方服务器开始扫描")
+      Box(Modifier.fillMaxSize().padding(bottom = navHeight), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Box(
+            Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(Icons.Default.Folder, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+          }
+          Text(
+            if (servers.isEmpty()) "请先在首页添加 Samba 服务器" else "点击右上角「扫描目录」开始归纳",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
       }
     } else {
-      LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = navHeight + 20.dp),
+      ) {
         if (favoriteMedia.isNotEmpty()) {
-          item(key = "favorite-media") { Text("已收藏的文件", style = MaterialTheme.typography.titleMedium) }
+          item(key = "favorite-media") {
+            Text(
+              "已收藏的文件",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(start = 6.dp, top = 4.dp),
+            )
+          }
           items(favoriteMedia, key = { (saved, _) -> saved }) { (saved, reference) ->
             val server = servers.firstOrNull { it.id == reference.connectionId }
             val name = reference.path.substringAfterLast('/')
             val image = MediaKinds.isImage(name)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-              when {
-                server == null -> Text("$name · 服务器不可用", Modifier.weight(1f))
-                image -> Row(
-                  Modifier.weight(1f).clip(MaterialTheme.shapes.large)
-                    .clickable(role = Role.Button) { backstack.openRecentMedia(saved, context, "favorite") }
-                    .padding(vertical = 4.dp),
-                  horizontalArrangement = Arrangement.spacedBy(12.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  RemoteImage(server, reference.path, repository, 512,
-                    Modifier.size(width = 100.dp, height = 64.dp).clip(MaterialTheme.shapes.medium)
-                      .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                    thumbnail = true,
-                  )
-                  Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.fillMaxWidth().kangGlass(RoundedCornerShape(22.dp))) {
+              Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                when {
+                  server == null -> Text("$name · 服务器不可用", Modifier.weight(1f))
+                  image -> Row(
+                    Modifier.weight(1f).clip(MaterialTheme.shapes.large)
+                      .clickable(role = Role.Button) { backstack.openRecentMedia(saved, context, "favorite") }
+                      .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    RemoteImage(server, reference.path, repository, 512,
+                      Modifier.size(width = 96.dp, height = 60.dp).clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                      thumbnail = true,
+                    )
+                    Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                  }
+                  else -> NetworkVideoCard(
+                      file = NetworkFile(name, reference.path, -1L, false),
+                      connection = server,
+                      uiSettings = uiSettings,
+                      onClick = { MediaUtils.playFile(saved, context, "favorite") },
+                      modifier = Modifier.weight(1f),
+                    )
                 }
-                else -> NetworkVideoCard(
-                    file = NetworkFile(name, reference.path, -1L, false),
-                    connection = server,
-                    uiSettings = uiSettings,
-                    onClick = { MediaUtils.playFile(saved, context, "favorite") },
-                    modifier = Modifier.weight(1f),
-                  )
-              }
-              IconButton(onClick = { shortsFavorites.set(shortsFavorites.get() - saved) }) {
-                Icon(Icons.Default.Favorite, if (image) "取消收藏图片" else "取消收藏视频")
+                IconButton(onClick = { shortsFavorites.set(shortsFavorites.get() - saved) }) {
+                  Icon(Icons.Default.Favorite, if (image) "取消收藏图片" else "取消收藏视频", tint = MaterialTheme.colorScheme.primary)
+                }
               }
             }
           }

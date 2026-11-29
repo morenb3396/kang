@@ -1,5 +1,10 @@
 package xyz.mpv.rex.ui.browser.networkstreaming
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,29 +12,27 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.rounded.SignalWifiStatusbarConnectedNoInternet4
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,9 +41,8 @@ import androidx.compose.ui.res.stringResource
 import xyz.mpv.rex.R
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
@@ -49,11 +51,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -68,7 +71,6 @@ import xyz.mpv.rex.ui.browser.cards.NetworkConnectionCard
 import xyz.mpv.rex.ui.browser.dialogs.AddConnectionSheet
 import xyz.mpv.rex.ui.browser.dialogs.EditConnectionSheet
 import xyz.mpv.rex.ui.preferences.GroupedPreferenceCard
-import xyz.mpv.rex.ui.preferences.PreferenceSectionHeader
 import xyz.mpv.rex.ui.browser.MainScreen
 import xyz.mpv.rex.database.MpvExDatabase
 import xyz.mpv.rex.database.entities.RecentlyPlayedEntity
@@ -77,11 +79,13 @@ import xyz.mpv.rex.preferences.PrivacyPreferences
 import xyz.mpv.rex.ui.browser.recentlyplayed.toVideo
 import xyz.mpv.rex.kang.recording.FlightHomeActions
 import xyz.mpv.rex.kang.recording.FlightRecordsRoute
+import xyz.mpv.rex.kang.ui.KangHomeImageCarousel
+import xyz.mpv.rex.kang.ui.KangImageHistoryRoute
 import xyz.mpv.rex.kang.ui.openRecentMedia
+import xyz.mpv.rex.kang.ui.rememberHomeBannerState
 import org.koin.compose.koinInject
 import xyz.mpv.rex.ui.utils.LocalBackStack
 import xyz.mpv.rex.ui.utils.navigateBack
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -104,39 +108,20 @@ object NetworkStreamingScreen : Screen {
     var showAddSheet by remember { mutableStateOf(false) }
     var editingConnection by remember { mutableStateOf<NetworkConnection?>(null) }
     val navigationBarHeight = xyz.mpv.rex.ui.browser.LocalNavigationBarHeight.current
+    val haptic = LocalHapticFeedback.current
+
+    // Hoisted above LazyColumn so scrolling away and returning never flashes or resets state.
+    val bannerState = rememberHomeBannerState(
+      connections = connections,
+      onNeedServer = { showAddSheet = true },
+    )
+    val recentThumbCache = remember { mutableStateMapOf<String, android.graphics.Bitmap>() }
 
     // LazyList state for scroll tracking
     val listState = remember { LazyListState() }
     LaunchedEffect(listState) {
       MainScreen.scrollToTopRequest.collect { tabId ->
         if (tabId == "home") listState.animateScrollToItem(0)
-      }
-    }
-
-    // Track scroll direction to show/hide FAB
-    var previousFirstVisibleItemIndex by remember { mutableIntStateOf(0) }
-    var previousFirstVisibleItemScrollOffset by remember { mutableIntStateOf(0) }
-
-    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
-
-    val isFabVisible by remember {
-      derivedStateOf {
-        val currentIndex = listState.firstVisibleItemIndex
-        val currentOffset = listState.firstVisibleItemScrollOffset
-
-        // Show FAB when at the top
-        if (currentIndex == 0 && currentOffset == 0) {
-          true
-        } else {
-          // Show when scrolling up, hide when scrolling down
-          val isScrollingUp = currentIndex < previousFirstVisibleItemIndex ||
-            (currentIndex == previousFirstVisibleItemIndex && currentOffset < previousFirstVisibleItemScrollOffset)
-
-          previousFirstVisibleItemIndex = currentIndex
-          previousFirstVisibleItemScrollOffset = currentOffset
-
-          isScrollingUp
-        }
       }
     }
 
@@ -156,33 +141,51 @@ object NetworkStreamingScreen : Screen {
             totalCount = 0,
             onBackClick = if (canNavigateBack) { { backstack.navigateBack() } } else null,
             onCancelSelection = { },
-          onSortClick = null,
-          // Search functionality disabled for production
-          onSearchClick = null,
-          onSettingsClick = {
-            if (backstack.lastOrNull() == MainScreen) MainScreen.requestSettings()
-            else backstack.add(xyz.mpv.rex.kang.ui.KangSettingsRoute)
-          },
-          onDeleteClick = null,
-          onRenameClick = null,
-          isSingleSelection = false,
-          onInfoClick = null,
-          onPlayClick = null,
-          onSelectAll = null,
-          onInvertSelection = null,
-          onDeselectAll = null,
-        )
-      },
-      floatingActionButton = {
-        val navigationBarHeight = xyz.mpv.rex.ui.browser.LocalNavigationBarHeight.current
-        if (isFabVisible) {
-          ExtendedFloatingActionButton(
-            onClick = { showAddSheet = true },
-            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-            text = { Text(stringResource(R.string.add_connection)) },
-            modifier = Modifier.padding(bottom = navigationBarHeight)
+            onSortClick = null,
+            onSearchClick = null,
+            onSettingsClick = null,
+            onDeleteClick = null,
+            onRenameClick = null,
+            isSingleSelection = false,
+            onInfoClick = null,
+            onPlayClick = null,
+            onSelectAll = null,
+            onInvertSelection = null,
+            onDeselectAll = null,
+            additionalActions = {
+              AnimatedVisibility(
+                visible = bannerState.isScanning,
+                enter = fadeIn() + scaleIn(initialScale = 0.8f),
+                exit = fadeOut() + scaleOut(targetScale = 0.8f),
+              ) {
+                Box(
+                  modifier = Modifier.size(36.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+              }
+              IconButton(
+                onClick = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  if (backstack.lastOrNull() == MainScreen) MainScreen.requestSettings()
+                  else backstack.add(xyz.mpv.rex.kang.ui.KangSettingsRoute)
+                },
+                modifier = Modifier.padding(horizontal = 2.dp),
+              ) {
+                Icon(
+                  Icons.Filled.Settings,
+                  contentDescription = stringResource(R.string.settings),
+                  modifier = Modifier.size(24.dp),
+                  tint = MaterialTheme.colorScheme.secondary,
+                )
+              }
+            },
           )
-        }
       },
     ) { padding ->
       LazyColumn(
@@ -194,38 +197,117 @@ object NetworkStreamingScreen : Screen {
           start = 0.dp,
           end = 0.dp,
           top = 4.dp,
-          bottom = navigationBarHeight + 84.dp
+          bottom = navigationBarHeight + 24.dp
         ),
       ) {
+          item(key = "home_image_carousel") {
+            KangHomeImageCarousel(
+              state = bannerState,
+              connections = connections,
+              onOpenImage = { serverId, path -> backstack.add(KangImageHistoryRoute(serverId, path)) },
+            )
+          }
           item(key = "flight_actions") {
             FlightHomeActions { backstack.add(FlightRecordsRoute) }
           }
           if (keepHistory && recent.isNotEmpty()) {
             item(key = "recent_header") {
               Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
               ) {
-                Text("最近播放", style = MaterialTheme.typography.titleMedium)
+                Text(
+                  "最近播放",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
                 TextButton(onClick = { MainScreen.requestTab(1) }) { Text("全部历史") }
               }
             }
-            items(recent, key = { "recent:${it.filePath}" }) { entry ->
-              ListItem(
-                headlineContent = { Text(entry.fileName, Modifier.basicMarquee(), maxLines = 1) },
-                leadingContent = { RecentMediaThumbnail(entry) },
-                modifier = Modifier.clickable { backstack.openRecentMedia(entry.filePath, context, "recently_played") },
-              )
+            itemsIndexed(recent, key = { _, it -> "recent:${it.filePath}" }) { index, entry ->
+              val position = when {
+                recent.size == 1 -> GroupPosition.ONLY
+                index == 0 -> GroupPosition.FIRST
+                index == recent.size - 1 -> GroupPosition.LAST
+                else -> GroupPosition.MIDDLE
+              }
+              GroupedPreferenceCard(
+                position = position,
+                modifier = Modifier.padding(bottom = 3.dp),
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { backstack.openRecentMedia(entry.filePath, context, "recently_played") }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                  RecentMediaThumbnail(entry, recentThumbCache)
+                  Text(
+                    entry.fileName,
+                    modifier = Modifier.weight(1f).basicMarquee(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                  )
+                  Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    modifier = Modifier.size(32.dp),
+                  ) {
+                    Box(contentAlignment = Alignment.Center) {
+                      Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp),
+                      )
+                    }
+                  }
+                }
+              }
             }
           }
 
-          // Section 2: Local Network header
+          // Section 2: Local Network header with inline ergonomic "+ 添加" pill button
           item(key = "local_network_header") {
-            PreferenceSectionHeader(
-              title = stringResource(R.string.network_local_network),
-              modifier = Modifier.padding(top = 16.dp),
-            )
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = stringResource(R.string.network_local_network),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+              )
+              Surface(
+                onClick = { showAddSheet = true },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.84f),
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Text(
+                    text = stringResource(R.string.add_connection),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
+              }
+            }
           }
 
           // Show empty state or connection list
@@ -235,6 +317,7 @@ object NetworkStreamingScreen : Screen {
                 Row(
                   modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { showAddSheet = true }
                     .padding(16.dp),
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -337,17 +420,27 @@ object NetworkStreamingScreen : Screen {
 }
 
 @Composable
-private fun RecentMediaThumbnail(entry: RecentlyPlayedEntity) {
+private fun RecentMediaThumbnail(
+  entry: RecentlyPlayedEntity,
+  cache: MutableMap<String, android.graphics.Bitmap>,
+) {
   val thumbnails = koinInject<ThumbnailRepository>()
-  val width = with(LocalDensity.current) { 112.dp.roundToPx() }
-  val height = with(LocalDensity.current) { 96.dp.roundToPx() }
-  val cover by produceState<android.graphics.Bitmap?>(null, entry.filePath, entry.fileSize, width, height) {
+  val width = with(LocalDensity.current) { 104.dp.roundToPx() }
+  val height = with(LocalDensity.current) { 64.dp.roundToPx() }
+  val key = "${entry.filePath}:${entry.fileSize}:$width:$height"
+  val cached = cache[key]
+  val cover by produceState<android.graphics.Bitmap?>(cached, key) {
+    if (value != null) return@produceState
     val video = withContext(Dispatchers.IO) { entry.toVideo() }
-    value = thumbnails.getThumbnail(video, width, height)
+    val loaded = thumbnails.getThumbnail(video, width, height)
+    if (loaded != null) {
+      cache[key] = loaded
+      value = loaded
+    }
   }
   Box(
-    Modifier.size(width = 112.dp, height = 96.dp).clip(MaterialTheme.shapes.medium)
-      .background(MaterialTheme.colorScheme.secondaryContainer),
+    Modifier.size(width = 104.dp, height = 64.dp).clip(RoundedCornerShape(12.dp))
+      .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)),
     contentAlignment = Alignment.Center,
   ) {
     val bitmap = cover

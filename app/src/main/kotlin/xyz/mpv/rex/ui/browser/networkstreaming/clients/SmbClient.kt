@@ -33,6 +33,7 @@ class SmbClient(connection: NetworkConnection) : BaseNetworkClient(connection) {
     private var smbClient: SMBClient? = null
     private var smbConnection: Connection? = null
     private var session: Session? = null
+    private var diskShare: DiskShare? = null
     private var shareName: String = ""
     private var resolvedHostIp: String = ""
     private val connectionMutex = Mutex()
@@ -68,26 +69,26 @@ class SmbClient(connection: NetworkConnection) : BaseNetworkClient(connection) {
      * Prevents race conditions during concurrent reconnects via strict session reference tracking.
      */
     private suspend fun <T> executeWithRetry(block: suspend () -> T): T {
-        val sessionAtStart = session
-        
+        val shareAtStart = diskShare
+
         return try {
-            // Pre-flight check: Force a reconnect immediately if the session is inherently dead
-            if (session == null) {
-                throw java.net.SocketException("Session is null on execute")
+            // Pre-flight check: Force a reconnect immediately if the share or session is dead
+            if (session == null || shareAtStart == null || !shareAtStart.isConnected) {
+                throw java.net.SocketException("SMB share is not connected on execute")
             }
             block()
         } catch (e: Exception) {
             if (isNetworkError(e)) {
                 Log.w(TAG, "SMB socket dead. Reconnecting...", e)
-                
+
                 connectionMutex.withLock {
-                    // Reconnect only if another coroutine hasn't already rebuilt this specific session
-                    if (session === sessionAtStart) {
+                    // Reconnect only if another coroutine hasn't already rebuilt this specific share
+                    if (diskShare === shareAtStart) {
                         performDisconnect()
                         performConnect()
                     }
                 }
-                
+
                 block()
             } else {
                 throw e
@@ -132,68 +133,92 @@ class SmbClient(connection: NetworkConnection) : BaseNetworkClient(connection) {
         }
 
         session = smbConnection?.authenticate(authContext)
-        
-        // Test share access
-        (session?.connectShare(shareName) as? DiskShare)?.close()
+
+        // Keep one persistent DiskShare for this client; SMBJ caches one TreeConnect per
+        // (session, shareName), so opening/closing DiskShare per request races and hangs connectTree.
+        diskShare = (session?.connectShare(shareName) as? DiskShare)
+            ?: throw IllegalStateException("无法访问 SMB 共享：$shareName")
     }
 
     override suspend fun performDisconnect() {
+        runCatching { diskShare?.close() }
         runCatching { session?.close() }
         runCatching { smbConnection?.close() }
+        runCatching { smbClient?.close() }
+        diskShare = null
         smbClient = null
         session = null
         smbConnection = null
     }
 
-    override fun checkIsConnected(): Boolean = session != null
+    override fun checkIsConnected(): Boolean = session != null && diskShare?.isConnected == true
 
     override suspend fun performListFiles(path: String): List<NetworkFile> {
         return executeWithRetry {
-            val diskShare = session?.connectShare(shareName) as? DiskShare ?: throw java.net.SocketException("Session is null or share failed")
-            
-            diskShare.use { diskShare ->
-                val smbPath = path.trim('/').replace('/', '\\')
-                val fileList = diskShare.list(smbPath)
-                
-                fileList.filter { it.fileName != "." && it.fileName != ".." }
-                    .map { info ->
-                        val fileName = info.fileName
-                        val filePath = if (path.isEmpty() || path == "/") fileName 
-                        else "${path.trimEnd('/')}/$fileName"
-                        val isDirectory = info.fileAttributes and FILE_ATTRIBUTE_DIRECTORY != 0L
-                        val isHidden = fileName.startsWith(".") ||
-                            (info.fileAttributes and FILE_ATTRIBUTE_HIDDEN != 0L) ||
-                            (info.fileAttributes and FILE_ATTRIBUTE_SYSTEM != 0L)
+            val share = diskShare?.takeIf { it.isConnected }
+                ?: throw java.net.SocketException("Share is null or disconnected")
+            val smbPath = path.trim('/').replace('/', '\\')
+            val fileList = share.list(smbPath)
 
-                        NetworkFile(
-                            name = fileName,
-                            path = filePath,
-                            isDirectory = isDirectory,
-                            size = info.endOfFile,
-                            lastModified = info.changeTime.toEpoch(TimeUnit.MILLISECONDS),
-                            mimeType = if (isDirectory) null else getMimeType(fileName),
-                            isHidden = isHidden,
-                        )
-                    }
-            }
+            fileList.filter { it.fileName != "." && it.fileName != ".." }
+                .map { info ->
+                    val fileName = info.fileName
+                    val filePath = if (path.isEmpty() || path == "/") fileName
+                    else "${path.trimEnd('/')}/$fileName"
+                    val isDirectory = info.fileAttributes and FILE_ATTRIBUTE_DIRECTORY != 0L
+                    val isHidden = fileName.startsWith(".") ||
+                        (info.fileAttributes and FILE_ATTRIBUTE_HIDDEN != 0L) ||
+                        (info.fileAttributes and FILE_ATTRIBUTE_SYSTEM != 0L)
+
+                    NetworkFile(
+                        name = fileName,
+                        path = filePath,
+                        isDirectory = isDirectory,
+                        size = info.endOfFile,
+                        lastModified = info.changeTime.toEpoch(TimeUnit.MILLISECONDS),
+                        mimeType = if (isDirectory) null else getMimeType(fileName),
+                        isHidden = isHidden,
+                    )
+                }
         }
     }
 
     override suspend fun performGetFileStream(path: String): InputStream {
         return executeWithRetry {
-            val diskShare = session?.connectShare(shareName) as? DiskShare ?: throw java.net.SocketException("Session is null or share failed")
+            val share = diskShare?.takeIf { it.isConnected }
+                ?: throw java.net.SocketException("Share is null or disconnected")
             val smbPath = path.trim('/').replace('/', '\\')
-            
-            val file = diskShare.openFile(
+
+            val file = share.openFile(
                 smbPath,
                 EnumSet.of(AccessMask.GENERIC_READ),
                 null,
-                EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
+                SMB2ShareAccess.ALL,
                 SMB2CreateDisposition.FILE_OPEN,
                 null
             )
-            
-            file.inputStream
+
+            val rawStream = try {
+                file.inputStream
+            } catch (e: Exception) {
+                runCatching { file.close() }
+                throw e
+            }
+
+            object : java.io.FilterInputStream(rawStream) {
+                @Volatile
+                private var closed = false
+
+                override fun close() {
+                    if (closed) return
+                    closed = true
+                    try {
+                        super.close()
+                    } finally {
+                        runCatching { file.close() }
+                    }
+                }
+            }
         }
     }
 
@@ -225,13 +250,10 @@ class SmbClient(connection: NetworkConnection) : BaseNetworkClient(connection) {
 
     override suspend fun performGetFileSize(path: String): Long {
         return executeWithRetry {
-            val diskShare = session?.connectShare(shareName) as? DiskShare ?: throw java.net.SocketException("Session is null or share failed")
-            try {
-                val smbPath = path.trim('/').replace('/', '\\')
-                diskShare.getFileInformation(smbPath).standardInformation.endOfFile
-            } finally {
-                diskShare.close()
-            }
+            val share = diskShare?.takeIf { it.isConnected }
+                ?: throw java.net.SocketException("Share is null or disconnected")
+            val smbPath = path.trim('/').replace('/', '\\')
+            share.getFileInformation(smbPath).standardInformation.endOfFile
         }
     }
 

@@ -1,8 +1,19 @@
 package xyz.mpv.rex.kang.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -381,48 +392,242 @@ private fun ShortsToolbar(
   val overlay = fileName != null
   val glass = LocalKangGlassMode.current != KangGlassMode.Off
   val foreground = if (overlay) Color.White else MaterialTheme.colorScheme.onSurface
-  val header = when {
-    overlay && glass -> modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-      .kangGlass(RoundedCornerShape(24.dp), Color(0xFF14131D))
-    overlay -> modifier.background(
-      Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Black.copy(alpha = 0.55f), Color.Transparent)),
-    )
-    else -> modifier
-  }
   var menuOpen by remember { mutableStateOf(false) }
-  Column(header.fillMaxWidth().padding(start = 16.dp, end = 8.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text("shorts", Modifier.weight(1f), color = foreground, style = MaterialTheme.typography.titleMedium)
+
+  if (!overlay) {
+    Row(
+      modifier = modifier
+        .fillMaxWidth()
+        .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text("shorts", Modifier.weight(1f), color = foreground, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
       Box {
         IconButton(onClick = { menuOpen = true }) {
           Icon(Icons.Default.FilterList, "筛选 shorts，当前${filter.label}", tint = foreground)
         }
-        DropdownMenu(
-          expanded = menuOpen,
-          onDismissRequest = { menuOpen = false },
-          shape = RoundedCornerShape(20.dp),
-          containerColor = kangChromeColor(MaterialTheme.colorScheme.surfaceContainerHigh),
-        ) {
-          ShortsFilter.entries.forEach { option ->
-            DropdownMenuItem(
-              text = { Text(option.label) },
-              leadingIcon = { if (option == filter) Icon(Icons.Default.Check, "已选") },
-              onClick = { menuOpen = false; onFilter(option) },
-            )
-          }
-        }
+        ShortsFilterMenu(menuOpen, filter, { menuOpen = false }, { menuOpen = false; onFilter(it) })
       }
       IconButton(onClick = onRefresh, enabled = enabled) {
         Icon(Icons.Default.Refresh, contentDescription = "刷新 shorts", tint = if (enabled) foreground else foreground.copy(alpha = 0.5f))
       }
     }
-    if (fileName != null) {
-      Text(
-        fileName,
-        modifier = Modifier.fillMaxWidth().padding(end = 8.dp, bottom = 12.dp).basicMarquee(iterations = Int.MAX_VALUE),
-        color = foreground,
-        maxLines = 1,
-        style = MaterialTheme.typography.bodyMedium,
+    return
+  }
+
+  // Dynamic Island-style liquid glass pill: expands smoothly on swipe to highlight the new item,
+  // then collapses up into a compact top capsule displaying the scrolling file name.
+  var expandTrigger by remember { mutableIntStateOf(0) }
+  var expanded by remember { mutableStateOf(false) }
+  LaunchedEffect(fileName, expandTrigger, menuOpen) {
+    expanded = true
+    if (!menuOpen) {
+      delay(1_600)
+      expanded = false
+    }
+  }
+
+  val topPad by animateDpAsState(
+    targetValue = if (expanded) 12.dp else 4.dp,
+    animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+    label = "shortsPillTopPad",
+  )
+  val sidePad by animateDpAsState(
+    targetValue = if (expanded) 14.dp else 34.dp,
+    animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f),
+    label = "shortsPillSidePad",
+  )
+  val cornerRadius by animateDpAsState(
+    targetValue = if (expanded) 22.dp else 20.dp,
+    animationSpec = spring(dampingRatio = 0.8f, stiffness = 360f),
+    label = "shortsPillCorner",
+  )
+  val pillShape = RoundedCornerShape(cornerRadius)
+  val pillSurface = if (glass) {
+    Modifier.kangGlass(pillShape, Color(0xFF14131D))
+  } else {
+    Modifier.clip(pillShape).background(Color.Black.copy(alpha = 0.72f))
+  }
+
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(start = sidePad, end = sidePad, top = topPad),
+    contentAlignment = Alignment.TopCenter,
+  ) {
+    Box(
+      modifier = Modifier
+        .widthIn(max = if (expanded) 520.dp else 300.dp)
+        .fillMaxWidth()
+        .then(pillSurface)
+        .animateContentSize(animationSpec = spring(dampingRatio = 0.80f, stiffness = 360f))
+        .clickable { expandTrigger++ },
+    ) {
+      AnimatedContent(
+        targetState = expanded,
+        transitionSpec = {
+          (fadeIn(tween(180)) + scaleIn(initialScale = 0.95f, animationSpec = tween(180))) togetherWith
+            (fadeOut(tween(130)) + scaleOut(targetScale = 0.96f, animationSpec = tween(130)))
+        },
+        label = "shortsPillContent",
+      ) { isExpanded ->
+        if (isExpanded) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Text(
+                  "shorts",
+                  color = foreground.copy(alpha = 0.78f),
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                if (filter != ShortsFilter.ALL) {
+                  Text(
+                    "· ${filter.label}",
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
+              }
+              ShortsPillActions(
+                filter = filter,
+                menuOpen = menuOpen,
+                onMenuOpen = { menuOpen = true },
+                onMenuDismiss = { menuOpen = false },
+                onFilter = { menuOpen = false; onFilter(it) },
+                onRefresh = onRefresh,
+                enabled = enabled,
+                foreground = foreground,
+              )
+            }
+            Text(
+              text = fileName,
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 6.dp)
+                .basicMarquee(iterations = Int.MAX_VALUE),
+              color = foreground,
+              maxLines = 1,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        } else {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(36.dp)
+              .padding(start = 14.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = fileName,
+              modifier = Modifier
+                .weight(1f)
+                .basicMarquee(iterations = Int.MAX_VALUE),
+              color = foreground,
+              maxLines = 1,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Medium,
+            )
+            ShortsPillActions(
+              filter = filter,
+              menuOpen = menuOpen,
+              onMenuOpen = { menuOpen = true },
+              onMenuDismiss = { menuOpen = false },
+              onFilter = { menuOpen = false; onFilter(it) },
+              onRefresh = onRefresh,
+              enabled = enabled,
+              foreground = foreground,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ShortsPillActions(
+  filter: ShortsFilter,
+  menuOpen: Boolean,
+  onMenuOpen: () -> Unit,
+  onMenuDismiss: () -> Unit,
+  onFilter: (ShortsFilter) -> Unit,
+  onRefresh: () -> Unit,
+  enabled: Boolean,
+  foreground: Color,
+) {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(2.dp),
+  ) {
+    Box {
+      Box(
+        modifier = Modifier
+          .size(28.dp)
+          .clip(CircleShape)
+          .clickable(onClick = onMenuOpen),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          Icons.Default.FilterList,
+          contentDescription = "筛选 shorts，当前${filter.label}",
+          tint = foreground.copy(alpha = 0.90f),
+          modifier = Modifier.size(17.dp),
+        )
+      }
+      ShortsFilterMenu(menuOpen, filter, onMenuDismiss, onFilter)
+    }
+    Box(
+      modifier = Modifier
+        .size(28.dp)
+        .clip(CircleShape)
+        .clickable(enabled = enabled, onClick = onRefresh),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        Icons.Default.Refresh,
+        contentDescription = "刷新 shorts",
+        tint = if (enabled) foreground.copy(alpha = 0.90f) else foreground.copy(alpha = 0.42f),
+        modifier = Modifier.size(17.dp),
+      )
+    }
+  }
+}
+
+@Composable
+private fun ShortsFilterMenu(
+  expanded: Boolean,
+  filter: ShortsFilter,
+  onDismiss: () -> Unit,
+  onSelect: (ShortsFilter) -> Unit,
+) {
+  DropdownMenu(
+    expanded = expanded,
+    onDismissRequest = onDismiss,
+    shape = RoundedCornerShape(20.dp),
+    containerColor = kangChromeColor(MaterialTheme.colorScheme.surfaceContainerHigh),
+  ) {
+    ShortsFilter.entries.forEach { option ->
+      DropdownMenuItem(
+        text = { Text(option.label) },
+        leadingIcon = { if (option == filter) Icon(Icons.Default.Check, "已选") },
+        onClick = { onSelect(option) },
       )
     }
   }

@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import xyz.mpv.rex.security.CredentialStore
 import java.io.InputStream
 
@@ -26,6 +28,7 @@ class NetworkRepository(
 ) {
   // Active network clients
   private val activeClients = ConcurrentHashMap<Long, NetworkClient>()
+  private val openReconnectMutex = Mutex()
 
   // Connection statuses
   private val _connectionStatuses = MutableStateFlow<Map<Long, ConnectionStatus>>(emptyMap())
@@ -306,12 +309,29 @@ class NetworkRepository(
 
   /** Opens a read-only remote stream; callers own and must close the returned stream. */
   suspend fun openFile(connection: NetworkConnection, path: String): Result<InputStream> = runCatching {
-    if (activeClients[connection.id] == null) {
-      val parent = path.substringBeforeLast('/', "")
-      listFiles(connection, parent).getOrThrow()
+    val existing = activeClients[connection.id]
+    if (existing == null || !existing.isConnected()) {
+      openReconnectMutex.withLock {
+        val current = activeClients[connection.id]
+        if (current == null || !current.isConnected()) {
+          connect(connection).getOrThrow()
+        }
+      }
     }
-    activeClients[connection.id]?.getFileStream(path)?.getOrThrow()
-      ?: error("服务器连接不可用")
+    val clientUsed = activeClients[connection.id] ?: error("服务器连接不可用")
+    try {
+      clientUsed.getFileStream(path).getOrThrow()
+    } catch (e: Exception) {
+      if (e is kotlinx.coroutines.CancellationException) throw e
+      // Reconnect once if this specific client went stale mid-flight.
+      openReconnectMutex.withLock {
+        if (activeClients[connection.id] === clientUsed) {
+          connect(connection).getOrThrow()
+        }
+      }
+      activeClients[connection.id]?.getFileStream(path)?.getOrThrow()
+        ?: error("服务器连接不可用")
+    }
   }
 
   /**

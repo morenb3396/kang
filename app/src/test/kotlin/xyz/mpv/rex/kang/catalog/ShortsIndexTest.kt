@@ -94,6 +94,8 @@ class ShortsIndexTest {
 
     override suspend fun indexedMedia() = media.values.toList()
 
+    override fun observeAllMedia() = kotlinx.coroutines.flow.flowOf(media.values.toList())
+
     override suspend fun indexedMedia(serverId: Long, path: String) =
       media.values.filter { it.serverId == serverId && it.rootPath == path }
 

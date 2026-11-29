@@ -6,7 +6,6 @@ import android.util.Log
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.core.net.toUri
-import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
 import androidx.fragment.app.FragmentActivity
 import androidx.biometric.BiometricPrompt
@@ -104,7 +103,6 @@ class MainActivity : FragmentActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    installSplashScreen()
     super.onCreate(savedInstanceState)
     
     PermissionUtils.setMediaAccessLauncher(mediaAccessLauncher)

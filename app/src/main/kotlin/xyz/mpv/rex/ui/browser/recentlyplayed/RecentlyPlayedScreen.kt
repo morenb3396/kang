@@ -173,7 +173,7 @@ object RecentlyPlayedScreen : Screen {
 
     LaunchedEffect(Unit) {
       xyz.mpv.rex.ui.browser.MainScreen.scrollToTopRequest.collect { tabId ->
-        if (tabId == "recents") {
+        if (tabId == "history" || tabId == "recents") {
           coroutineScope.launch {
             if (mediaLayoutMode == MediaLayoutMode.GRID) {
               gridState.animateScrollToItem(0)

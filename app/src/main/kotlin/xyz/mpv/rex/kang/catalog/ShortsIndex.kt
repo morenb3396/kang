@@ -74,6 +74,9 @@ abstract class ShortsIndexDao {
   @Query("SELECT * FROM kang_shorts_index_videos")
   protected abstract suspend fun indexedMedia(): List<ShortsIndexMedia>
 
+  @Query("SELECT * FROM kang_shorts_index_videos")
+  abstract fun observeAllMedia(): Flow<List<ShortsIndexMedia>>
+
   @Query("SELECT * FROM kang_shorts_index_videos WHERE serverId = :serverId AND rootPath = :path")
   protected abstract suspend fun indexedMedia(serverId: Long, path: String): List<ShortsIndexMedia>
 

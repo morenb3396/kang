@@ -4,7 +4,12 @@ import android.annotation.SuppressLint
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,16 +18,26 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.VideoLibrary
@@ -32,11 +47,8 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -49,9 +61,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import xyz.mpv.rex.presentation.Screen
 import xyz.mpv.rex.ui.browser.networkstreaming.NetworkStreamingScreen
@@ -243,48 +261,139 @@ object MainScreen : Screen {
               targetOffsetY = { fullHeight -> fullHeight }
             )
           ) {
-            val navBarBottomInset = NavigationBarDefaults.windowInsets.asPaddingValues().calculateBottomPadding()
             val barFrame = if (glassEnabled) {
-              Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+              Modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
             } else Modifier
             Box(Modifier.fillMaxWidth().then(barFrame), contentAlignment = Alignment.Center) {
-              val barModifier = if (glassEnabled) {
-                Modifier.widthIn(max = 620.dp).height(64.dp).kangGlass(
-                  shape = RoundedCornerShape(28.dp),
-                  backdrop = navigationBackdrop.takeIf { frostNavigation },
-                )
-              } else Modifier.height(64.dp + navBarBottomInset)
-              NavigationBar(
-                modifier = barModifier,
-                windowInsets = if (glassEnabled) WindowInsets(0, 0, 0, 0) else NavigationBarDefaults.windowInsets,
-                containerColor = if (glassEnabled) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
-                tonalElevation = 0.dp,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-              ) {
-                val itemColors = NavigationBarItemDefaults.colors(
-                  selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                  selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                  indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                  unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                  unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                visibleTabs.forEachIndexed { index, tab ->
-                  NavigationBarItem(
-                    modifier = Modifier.offset(y = 2.dp),
-                    icon = { Icon(tab.icon, contentDescription = null) },
-                    label = { Text(tab.label) },
-                    selected = selectedTab == index,
-                    onClick = {
-                      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                      if (selectedTab == index) {
-                        _scrollToTopRequest.tryEmit(tab.id)
-                      } else {
-                        selectedTab = index
-                      }
-                    },
-                    colors = itemColors,
+              val dockContent: @Composable () -> Unit = {
+                BoxWithConstraints(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(60.dp)
+                    .padding(horizontal = 8.dp),
+                ) {
+                  val count = visibleTabs.size.coerceAtLeast(1)
+                  val slotWidth = maxWidth / count
+                  val indicatorWidth = 20.dp
+                  val indicatorOffset by animateDpAsState(
+                    targetValue = slotWidth * selectedTab + (slotWidth - indicatorWidth) / 2f,
+                    animationSpec = spring(
+                      dampingRatio = 0.80f,
+                      stiffness = Spring.StiffnessMedium,
+                    ),
+                    label = "navIndicatorOffset",
                   )
+                  Box(
+                    modifier = Modifier
+                      .align(Alignment.BottomStart)
+                      .offset(x = indicatorOffset, y = (-5).dp)
+                      .width(indicatorWidth)
+                      .height(3.dp)
+                      .background(MaterialTheme.colorScheme.primary, CircleShape),
+                  )
+                  Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    visibleTabs.forEachIndexed { index, tab ->
+                      val isSelected = selectedTab == index
+                      val interactionSource = remember { MutableInteractionSource() }
+                      val pressed by interactionSource.collectIsPressedAsState()
+                      val tint by animateColorAsState(
+                        targetValue = if (isSelected) {
+                          MaterialTheme.colorScheme.primary
+                        } else {
+                          MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                        },
+                        animationSpec = tween(durationMillis = 180),
+                        label = "navTabTint",
+                      )
+                      val scale by animateFloatAsState(
+                        targetValue = when {
+                          pressed -> 0.90f
+                          isSelected -> 1.07f
+                          else -> 1f
+                        },
+                        animationSpec = spring(
+                          dampingRatio = Spring.DampingRatioMediumBouncy,
+                          stiffness = Spring.StiffnessMedium,
+                        ),
+                        label = "navTabScale",
+                      )
+                      val lift by animateDpAsState(
+                        targetValue = if (isSelected) (-1).dp else 0.dp,
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                        label = "navTabLift",
+                      )
+                      Column(
+                        modifier = Modifier
+                          .weight(1f)
+                          .fillMaxHeight()
+                          .semantics { selected = isSelected }
+                          .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Tab,
+                          ) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (selectedTab == index) {
+                              _scrollToTopRequest.tryEmit(tab.id)
+                            } else {
+                              selectedTab = index
+                            }
+                          }
+                          .padding(bottom = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                      ) {
+                        Icon(
+                          imageVector = tab.icon,
+                          contentDescription = null,
+                          tint = tint,
+                          modifier = Modifier
+                            .size(22.dp)
+                            .offset(y = lift)
+                            .graphicsLayer {
+                              scaleX = scale
+                              scaleY = scale
+                            },
+                        )
+                        Text(
+                          text = tab.label,
+                          color = tint,
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+              if (glassEnabled) {
+                Box(
+                  modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .kangGlass(
+                      shape = RoundedCornerShape(30.dp),
+                      backdrop = navigationBackdrop.takeIf { frostNavigation },
+                    ),
+                ) {
+                  dockContent()
+                }
+              } else {
+                Surface(
+                  modifier = Modifier.fillMaxWidth(),
+                  color = MaterialTheme.colorScheme.surfaceContainer,
+                  tonalElevation = 2.dp,
+                ) {
+                  Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
+                    Box(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+                      dockContent()
+                    }
+                  }
                 }
               }
             }
@@ -353,7 +462,7 @@ object MainScreen : Screen {
         ) { targetTab ->
           val isNavBarVisible = !hideNavigationBar
           
-          val navBarHeight = if (!isNavBarVisible) 0.dp else if (glassEnabled) 72.dp else 64.dp
+          val navBarHeight = if (!isNavBarVisible) 0.dp else if (glassEnabled) 76.dp else 62.dp
           val miniPlayerHeight = if (miniPlayerState.isPlaybackActive) MiniPlayerDefaults.CompactHeight else 0.dp
           val totalBottomPadding = navBarHeight + miniPlayerHeight
           

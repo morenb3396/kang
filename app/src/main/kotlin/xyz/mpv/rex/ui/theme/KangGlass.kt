@@ -3,6 +3,7 @@ package xyz.mpv.rex.ui.theme
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -38,8 +40,8 @@ internal val LocalKangGlassMode = compositionLocalOf { KangGlassMode.Soft }
 
 @Composable
 internal fun kangChromeColor(base: Color): Color = when (LocalKangGlassMode.current) {
-  KangGlassMode.Soft -> base.copy(alpha = 0.91f)
-  KangGlassMode.Clear -> base.copy(alpha = 0.80f)
+  KangGlassMode.Soft -> base.copy(alpha = 0.84f)
+  KangGlassMode.Clear -> base.copy(alpha = 0.68f)
   KangGlassMode.Off -> base
 }
 
@@ -47,13 +49,29 @@ internal fun kangChromeColor(base: Color): Color = when (LocalKangGlassMode.curr
 internal fun Modifier.kangAmbientBackground(): Modifier {
   val colors = MaterialTheme.colorScheme
   if (LocalKangGlassMode.current == KangGlassMode.Off) return background(colors.background)
+  val isLight = colors.background.luminance() > 0.5f
   return drawWithCache {
-    val glow = Brush.radialGradient(
-      colors = listOf(lerp(colors.background, colors.primaryContainer, 0.68f), colors.background),
-      center = Offset(size.width * 0.17f, 0f),
-      radius = maxOf(size.width, size.height * 0.72f, 1f),
+    val primaryGlow = Brush.radialGradient(
+      colors = listOf(
+        lerp(colors.background, colors.primaryContainer, if (isLight) 0.58f else 0.42f),
+        Color.Transparent,
+      ),
+      center = Offset(size.width * 0.14f, size.height * 0.04f),
+      radius = maxOf(size.width * 0.95f, size.height * 0.52f, 1f),
     )
-    onDrawBehind { drawRect(glow) }
+    val secondaryGlow = Brush.radialGradient(
+      colors = listOf(
+        lerp(colors.background, colors.tertiaryContainer, if (isLight) 0.46f else 0.30f),
+        Color.Transparent,
+      ),
+      center = Offset(size.width * 0.88f, size.height * 0.78f),
+      radius = maxOf(size.width * 0.85f, size.height * 0.48f, 1f),
+    )
+    onDrawBehind {
+      drawRect(colors.background)
+      drawRect(primaryGlow)
+      drawRect(secondaryGlow)
+    }
   }
 }
 
@@ -67,13 +85,35 @@ internal fun Modifier.kangGlass(
   val mode = LocalKangGlassMode.current
   if (mode == KangGlassMode.Off) return clip(shape).background(base)
   val colors = MaterialTheme.colorScheme
-  val opacity = if (mode == KangGlassMode.Clear) 0.76f else 0.90f
-  val highlight = lerp(base, colors.primaryContainer, if (emphasized) 0.46f else 0.14f)
-  val fill = Brush.linearGradient(listOf(highlight.copy(alpha = opacity), base.copy(alpha = opacity)))
-  val rim = Brush.verticalGradient(listOf(
-    colors.onSurface.copy(alpha = if (mode == KangGlassMode.Clear) 0.22f else 0.15f),
-    colors.onSurface.copy(alpha = 0.06f),
-  ))
+  val isLight = colors.background.luminance() > 0.5f
+  val opacity = when (mode) {
+    KangGlassMode.Clear -> if (isLight) 0.64f else 0.58f
+    KangGlassMode.Soft -> if (isLight) 0.84f else 0.78f
+    KangGlassMode.Off -> 1f
+  }
+  val topTint = lerp(base, colors.primaryContainer, if (emphasized) 0.44f else 0.16f)
+  val specular = if (isLight) Color.White else colors.primaryContainer
+  val sheenAlpha = when {
+    mode == KangGlassMode.Clear && isLight -> 0.56f
+    mode == KangGlassMode.Clear -> 0.18f
+    isLight -> 0.36f
+    else -> 0.12f
+  }
+  val fill = Brush.linearGradient(
+    colors = listOf(
+      lerp(topTint, specular, sheenAlpha * 0.55f).copy(alpha = (opacity + 0.06f).coerceAtMost(0.95f)),
+      topTint.copy(alpha = opacity),
+      base.copy(alpha = (opacity - 0.04f).coerceAtLeast(0.45f)),
+    ),
+  )
+  val rim = Brush.linearGradient(
+    colors = listOf(
+      if (isLight) Color.White.copy(alpha = if (mode == KangGlassMode.Clear) 0.78f else 0.62f)
+      else Color.White.copy(alpha = if (mode == KangGlassMode.Clear) 0.28f else 0.20f),
+      colors.outlineVariant.copy(alpha = if (mode == KangGlassMode.Clear) 0.26f else 0.18f),
+      colors.onSurface.copy(alpha = if (isLight) 0.08f else 0.12f),
+    ),
+  )
   val frosted = if (backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
     Modifier.blurKangBackdrop(backdrop, mode)
   } else Modifier

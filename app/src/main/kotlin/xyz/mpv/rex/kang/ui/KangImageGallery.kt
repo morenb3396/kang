@@ -1,54 +1,98 @@
 package xyz.mpv.rex.kang.ui
 
-import xyz.mpv.rex.kang.recording.FlightClockOverlay
+import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.koin.compose.koinInject
 import xyz.mpv.rex.domain.network.NetworkConnection
-import xyz.mpv.rex.kang.catalog.MediaKinds
-import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
 import xyz.mpv.rex.domain.network.SmbMediaReference
 import xyz.mpv.rex.domain.recentlyplayed.repository.RecentlyPlayedRepository
-import org.koin.compose.koinInject
+import xyz.mpv.rex.kang.catalog.MediaKinds
+import xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader
+import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
+import xyz.mpv.rex.kang.catalog.shortsFavorites
+import xyz.mpv.rex.kang.player.ShortsFraming
+import xyz.mpv.rex.kang.recording.FlightClockOverlay
+import xyz.mpv.rex.kang.recording.FlightRecording
+import xyz.mpv.rex.kang.recording.WatchedVideo
+import xyz.mpv.rex.preferences.preference.PreferenceStore
+import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.repository.NetworkRepository
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -62,6 +106,16 @@ fun KangImageGallery(
   initialImage: String? = null,
 ) {
   val history = koinInject<RecentlyPlayedRepository>()
+  val flightRecording = koinInject<FlightRecording>()
+  val prefs = koinInject<PreferenceStore>()
+  val haptic = LocalHapticFeedback.current
+  val favoritesPref = remember(prefs) { prefs.shortsFavorites() }
+  val favorites by favoritesPref.collectAsState()
+
+  val galleryFlightOwner = remember { Any() }
+  DisposableEffect(Unit) {
+    onDispose { flightRecording.reportPlayback(galleryFlightOwner, null) }
+  }
   var scannedPaths by remember(connection.id, rootPath) { mutableStateOf<List<String>?>(null) }
   var loadFailed by remember(connection.id, rootPath) { mutableStateOf(false) }
   var selected by remember(initialImage) {
@@ -78,43 +132,69 @@ fun KangImageGallery(
       }
     }
   }
-  Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+  ) {
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
       val files = directoryImages ?: scannedPaths
+      var activePath by remember { mutableStateOf<String?>(null) }
+      var framing by remember { mutableStateOf(ShortsFraming()) }
+      var transforming by remember { mutableStateOf(false) }
+
       if (loadFailed) {
-        Text("无法读取图片目录", Modifier.align(Alignment.Center))
+        Text("无法读取图片目录", Modifier.align(Alignment.Center), color = Color.White)
       } else if (files == null) {
         CircularProgressIndicator(Modifier.align(Alignment.Center))
       } else if (files.isEmpty()) {
-        Text("目录中没有支持的图片", Modifier.align(Alignment.Center))
+        Text("目录中没有支持的图片", Modifier.align(Alignment.Center), color = Color.White)
       } else if (selected == null) {
+        activePath = null
         LazyVerticalGrid(
           columns = GridCells.Adaptive(128.dp),
-          modifier = Modifier.fillMaxSize().padding(top = 64.dp, start = 8.dp, end = 8.dp),
+          modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(top = 60.dp, start = 8.dp, end = 8.dp),
         ) {
           itemsIndexed(files, key = { _, path -> path }) { index, path ->
-            RemoteImage(connection, path, repository, 512, Modifier.padding(4.dp).aspectRatio(1f).clickable { selected = index })
+            RemoteImage(
+              connection,
+              path,
+              repository,
+              512,
+              Modifier.padding(4.dp).aspectRatio(1f).clickable { selected = index },
+              thumbnail = true,
+            )
           }
         }
       } else {
         val pager = rememberPagerState(initialPage = selected!!.coerceIn(files.indices), pageCount = { files.size })
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
-          var scale by remember(page) { mutableFloatStateOf(1f) }
-          val zoomState = rememberTransformableState { zoom, _, _ -> scale = (scale * zoom).coerceIn(1f, 5f) }
-          RemoteImage(
-            connection,
-            files[page],
-            repository,
-            2048,
-            Modifier.fillMaxSize()
-              .transformable(zoomState, canPan = { false })
-              .graphicsLayer(scaleX = scale, scaleY = scale),
-            onDisplayed = if (page == pager.settledPage) {
+        LaunchedEffect(pager.settledPage, files) {
+          framing = ShortsFraming()
+          activePath = files.getOrNull(pager.settledPage)
+        }
+        HorizontalPager(
+          state = pager,
+          userScrollEnabled = files.size > 1 && !framing.isZoomed && !transforming,
+          beyondViewportPageCount = 1,
+          modifier = Modifier.fillMaxSize(),
+        ) { page ->
+          val pagePath = files[page]
+          val isCurrent = page == pager.settledPage
+          ZoomableRemoteImage(
+            connection = connection,
+            path = pagePath,
+            repository = repository,
+            viewing = isCurrent,
+            framing = if (isCurrent) framing else ShortsFraming(),
+            onTransform = { transform -> if (isCurrent) framing = transform(framing) },
+            onTransforming = { if (isCurrent) transforming = it },
+            onDisplayed = if (isCurrent) {
               {
-                val path = files[page]
+                val uri = SmbMediaReference(connection.id, pagePath).toUri().toString()
+                val name = pagePath.substringAfterLast('/')
+                flightRecording.reportPlayback(galleryFlightOwner, WatchedVideo(uri, name))
                 history.addRecentlyPlayed(
-                  filePath = SmbMediaReference(connection.id, path).toUri().toString(),
-                  fileName = path.substringAfterLast('/'),
+                  filePath = uri,
+                  fileName = name,
                   launchSource = "smb_image",
                 )
               }
@@ -122,10 +202,234 @@ fun KangImageGallery(
           )
         }
       }
-      IconButton(onClick = { if (selected != null && directoryImages == null) selected = null else onDismiss() }, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)) {
-        Icon(Icons.Default.Close, contentDescription = "关闭")
+
+      // Sleek Liquid Glass top bar: filename pill on left, reset-zoom / favorite / close on right.
+      Row(
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .fillMaxWidth()
+          .safeDrawingPadding()
+          .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        val currentName = activePath?.substringAfterLast('/')
+        if (currentName != null) {
+          Box(
+            modifier = Modifier
+              .weight(1f)
+              .clip(CircleShape)
+              .background(Color.Black.copy(alpha = 0.48f))
+              .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+              .padding(horizontal = 14.dp, vertical = 8.dp),
+          ) {
+            Text(
+              text = currentName,
+              modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+              color = Color.White,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        } else {
+          Box(Modifier.weight(1f))
+        }
+
+        AnimatedVisibility(visible = framing.isZoomed, enter = fadeIn(), exit = fadeOut()) {
+          Surface(
+            onClick = { framing = ShortsFraming() },
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.56f),
+            contentColor = Color.White,
+          ) {
+            Text(
+              "还原",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+          }
+        }
+
+        activePath?.let { path ->
+          val uri = remember(connection.id, path) { SmbMediaReference(connection.id, path).toUri().toString() }
+          val isFav = uri in favorites
+          val heartScale by animateFloatAsState(
+            targetValue = if (isFav) 1.12f else 1f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+            label = "galleryFavScale",
+          )
+          Box(
+            modifier = Modifier
+              .size(38.dp)
+              .clip(CircleShape)
+              .background(Color.Black.copy(alpha = 0.48f))
+              .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+              .clickable(role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val current = favoritesPref.get()
+                favoritesPref.set(if (uri in current) current - uri else current + uri)
+              },
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+              contentDescription = if (isFav) "取消收藏" else "收藏图片",
+              tint = if (isFav) Color(0xFFFF4D6D) else Color.White,
+              modifier = Modifier
+                .size(20.dp)
+                .graphicsLayer { scaleX = heartScale; scaleY = heartScale },
+            )
+          }
+        }
+
+        Box(
+          modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.48f))
+            .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+            .clickable(role = Role.Button) {
+              if (selected != null && directoryImages == null) selected = null else onDismiss()
+            },
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(Icons.Default.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(20.dp))
+        }
       }
+
       FlightClockOverlay()
+    }
+  }
+}
+
+@Composable
+private fun ZoomableRemoteImage(
+  connection: NetworkConnection,
+  path: String,
+  repository: NetworkRepository,
+  viewing: Boolean,
+  framing: ShortsFraming,
+  onTransform: ((ShortsFraming) -> ShortsFraming) -> Unit,
+  onTransforming: (Boolean) -> Unit,
+  onDisplayed: (suspend () -> Unit)?,
+) {
+  var retry by remember(connection.id, path) { mutableIntStateOf(0) }
+  val key = "${connection.id}:full:$path:$retry"
+  val result by produceState<Result<Bitmap>?>(null, key) {
+    value = null
+    try {
+      // Decode up to 4096px (GPU texture safe max) so photos remain razor-sharp even when zoomed.
+      val bitmap = loadSmbImageBitmap(repository, connection, path, target = 4096)
+      value = Result.success(bitmap)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      value = Result.failure(e)
+    }
+  }
+  val bitmap = result?.getOrNull()
+  LaunchedEffect(key, bitmap, onDisplayed != null) {
+    if (bitmap != null) onDisplayed?.invoke()
+  }
+
+  val latestFraming by rememberUpdatedState(framing)
+  val latestTransform by rememberUpdatedState(onTransform)
+  val latestTransforming by rememberUpdatedState(onTransforming)
+
+  Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
+    when {
+      bitmap != null -> {
+        val aspect = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)
+        val doubleTapModifier = if (viewing) {
+          Modifier.pointerInput(connection.id, path, aspect) {
+            detectTapGestures(
+              onDoubleTap = { tapOffset ->
+                val viewport = size
+                latestTransform { current ->
+                  if (current.isZoomed) ShortsFraming()
+                  else current.transform(viewport, aspect, tapOffset, 2.5f, Offset.Zero)
+                }
+              },
+            )
+          }
+        } else Modifier
+
+        val pinchPanModifier = if (viewing) {
+          Modifier.pointerInput(connection.id, path, aspect) {
+            awaitEachGesture {
+              awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+              var event = awaitPointerEvent(PointerEventPass.Initial)
+              while (!latestFraming.isZoomed && event.changes.count { it.pressed } == 1) {
+                event = awaitPointerEvent(PointerEventPass.Initial)
+              }
+              if (event.changes.none { it.pressed }) return@awaitEachGesture
+
+              val viewport = size
+              val slop = viewConfiguration.touchSlop
+              var panAccum = Offset.Zero
+              var startedTransform = event.changes.count { it.pressed } > 1
+              if (startedTransform) latestTransforming(true)
+              try {
+                while (event.changes.any { it.pressed }) {
+                  val pointerCount = event.changes.count { it.pressed }
+                  val center = event.calculateCentroid(useCurrent = false)
+                  val zoom = event.calculateZoom()
+                  val pan = event.calculatePan()
+                  if (!startedTransform) {
+                    panAccum += pan
+                    if (pointerCount > 1 || panAccum.getDistance() > slop) {
+                      startedTransform = true
+                      latestTransforming(true)
+                    }
+                  }
+                  if (startedTransform && center != Offset.Unspecified) {
+                    latestTransform { it.transform(viewport, aspect, center, zoom, pan) }
+                    event.changes.forEach { it.consume() }
+                  }
+                  event = awaitPointerEvent(PointerEventPass.Initial)
+                }
+                if (startedTransform) {
+                  event.changes.forEach { it.consume() }
+                }
+              } finally {
+                if (startedTransform) latestTransforming(false)
+              }
+            }
+          }
+        } else Modifier
+
+        Box(Modifier.fillMaxSize().then(doubleTapModifier).then(pinchPanModifier)) {
+          Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+              .fillMaxSize()
+              .graphicsLayer {
+                if (viewing) {
+                  scaleX = framing.scale
+                  scaleY = framing.scale
+                  translationX = framing.panX * minOf(size.width, size.height * aspect) * framing.scale
+                  translationY = framing.panY * minOf(size.height, size.width / aspect) * framing.scale
+                }
+              },
+          )
+        }
+      }
+      result == null -> CircularProgressIndicator(color = Color.White)
+      else -> Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text("无法加载图片", color = Color.White.copy(alpha = 0.85f))
+        FilledTonalButton(onClick = { retry++ }, shape = CircleShape) {
+          Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+          Text("重试", modifier = Modifier.padding(start = 6.dp))
+        }
+      }
     }
   }
 }
@@ -141,10 +445,11 @@ internal fun RemoteImage(
   thumbnail: Boolean = false,
   onDisplayed: (suspend () -> Unit)? = null,
 ) {
-  val cache = org.koin.compose.koinInject<xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader>()
+  val cache = koinInject<MemoryThumbnailLoader>()
   val key = "${connection.id}:$target:$lastModified:$path"
-  val result by produceState<Result<android.graphics.Bitmap>?>(null, key) {
-    value = null
+  val cached = remember(key, thumbnail) { if (thumbnail) cache.get(key) else null }
+  val result by produceState<Result<Bitmap>?>(cached?.let { Result.success(it) }, key) {
+    if (value != null) return@produceState
     if (thumbnail) {
       cache.get(key)?.let {
         value = Result.success(it)
@@ -167,8 +472,12 @@ internal fun RemoteImage(
   }
   Box(modifier, contentAlignment = Alignment.Center) {
     when {
-      bitmap != null -> Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(),
-        contentScale = ContentScale.Fit)
+      bitmap != null -> Image(
+        bitmap.asImageBitmap(),
+        null,
+        Modifier.fillMaxSize(),
+        contentScale = ContentScale.Fit,
+      )
       thumbnail -> Icon(Icons.Default.Image, contentDescription = null)
       result == null -> CircularProgressIndicator()
       else -> Text("无法加载图片")
