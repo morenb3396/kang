@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class KangUpdateManagerTest {
   @Test
@@ -72,5 +74,39 @@ class KangUpdateManagerTest {
     assertEquals("https://github.com/morenb3396/kang/releases/tag/2.7.89", sanitized.htmlUrl)
     assertEquals(1, sanitized.assets.size)
     assertEquals("kang-2.7.89-arm64.apk", sanitized.assets.first().name)
+  }
+
+  @Test
+  fun validatesCachedApkByHeaderAndExactSize() {
+    val dir = Files.createTempDirectory("kang-update-test").toFile()
+    try {
+      val validApk = File(dir, "kang-2.7.93-arm64.apk")
+      val payload = ByteArray(128 * 1024)
+      payload[0] = 0x50
+      payload[1] = 0x4B
+      payload[2] = 0x03
+      payload[3] = 0x04
+      validApk.writeBytes(payload)
+
+      assertTrue(KangUpdateManager.isCachedApkValid(validApk, payload.size.toLong()))
+      assertTrue(KangUpdateManager.isCachedApkValid(validApk, 0L))
+      assertFalse(KangUpdateManager.isCachedApkValid(validApk, payload.size.toLong() + 1L))
+
+      val fakeHtml = File(dir, "kang-2.7.93-universal.apk")
+      fakeHtml.writeBytes(("<html>" + "x".repeat(128 * 1024)).toByteArray())
+      assertFalse(KangUpdateManager.isCachedApkValid(fakeHtml, fakeHtml.length()))
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun preservesNewerCachedApkAndCleansOlderOrPartFiles() {
+    val now = 10_000_000_000L
+    assertFalse(KangUpdateManager.shouldDeleteCachedFile("kang-2.7.93-arm64.apk", now - 60_000L, "2.7.92", now))
+    assertTrue(KangUpdateManager.shouldDeleteCachedFile("kang-2.7.92-arm64.apk", now - 60_000L, "2.7.92", now))
+    assertTrue(KangUpdateManager.shouldDeleteCachedFile("kang-2.7.91-arm64.apk", now - 60_000L, "2.7.92", now))
+    assertTrue(KangUpdateManager.shouldDeleteCachedFile("kang-2.7.93-arm64.apk.part", now - 1_000L, "2.7.92", now))
+    assertTrue(KangUpdateManager.shouldDeleteCachedFile("kang-2.7.93-arm64.apk", now - 4L * 24 * 60 * 60 * 1000L, "2.7.92", now))
   }
 }

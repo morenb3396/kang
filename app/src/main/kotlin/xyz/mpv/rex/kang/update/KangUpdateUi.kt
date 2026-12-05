@@ -93,7 +93,10 @@ sealed interface KangDownloadUiState {
     val progress: KangDownloadProgress,
   ) : KangDownloadUiState
 
-  data class ReadyToInstall(val apkFile: File) : KangDownloadUiState
+  data class ReadyToInstall(
+    val assetName: String,
+    val apkFile: File,
+  ) : KangDownloadUiState
   data class Failed(val message: String) : KangDownloadUiState
 }
 
@@ -114,7 +117,9 @@ object KangUpdateCoordinator {
   fun runAutoCheckIfDue(context: Context, prefs: PreferenceStore) {
     val appContext = context.applicationContext
     val manager = KangUpdateManager(appContext)
-    manager.cleanupOldApks()
+    if (downloadJob?.isActive != true) {
+      manager.cleanupOldApks()
+    }
 
     if (!prefs.kangUpdateAutoCheck().get()) return
     val lastCheck = prefs.kangUpdateLastCheckMs().get()
@@ -132,7 +137,9 @@ object KangUpdateCoordinator {
           if (outcome.release.normalizedVersion != ignoredVersion) {
             _state.value = KangUpdateUiState.Available(outcome.release, outcome.checkedViaFallbackPage)
             _dialogRelease.value = outcome.release
-            _downloadState.value = KangDownloadUiState.Idle
+            if (downloadJob?.isActive != true) {
+              _downloadState.value = KangDownloadUiState.Idle
+            }
           }
         }
         is KangUpdateCheckOutcome.AlreadyLatest -> {
@@ -160,7 +167,9 @@ object KangUpdateCoordinator {
           prefs.kangUpdateLastCheckMs().set(System.currentTimeMillis())
           _state.value = KangUpdateUiState.Available(outcome.release, outcome.checkedViaFallbackPage)
           _dialogRelease.value = outcome.release
-          _downloadState.value = KangDownloadUiState.Idle
+          if (downloadJob?.isActive != true) {
+            _downloadState.value = KangDownloadUiState.Idle
+          }
         }
         is KangUpdateCheckOutcome.AlreadyLatest -> {
           prefs.kangUpdateLastCheckMs().set(System.currentTimeMillis())
@@ -175,7 +184,9 @@ object KangUpdateCoordinator {
 
   fun openReleaseDialog(release: KangReleaseInfo) {
     _dialogRelease.value = release
-    _downloadState.value = KangDownloadUiState.Idle
+    if (downloadJob?.isActive != true) {
+      _downloadState.value = KangDownloadUiState.Idle
+    }
   }
 
   fun dismissDialog() {
@@ -193,17 +204,39 @@ object KangUpdateCoordinator {
     context: Context,
     asset: KangReleaseAsset,
     mirrorPrefix: String,
+    forceRedownload: Boolean = false,
   ) {
+    val currentDownload = _downloadState.value
+    if (downloadJob?.isActive == true &&
+      currentDownload is KangDownloadUiState.Downloading &&
+      currentDownload.assetName == asset.name
+    ) {
+      return
+    }
+
     val appContext = context.applicationContext
     val manager = KangUpdateManager(appContext)
+    if (!forceRedownload) {
+      val cached = manager.findCachedApk(asset)
+      if (cached != null) {
+        _downloadState.value = KangDownloadUiState.ReadyToInstall(asset.name, cached)
+        launchInstaller(context, manager, cached)
+        return
+      }
+    }
+
     downloadJob?.cancel()
     _downloadState.value = KangDownloadUiState.Downloading(asset.name, KangDownloadProgress(0L, asset.size))
     downloadJob = scope.launch {
       try {
-        val apkFile = manager.downloadApk(asset, mirrorPrefix) { progress ->
+        val apkFile = manager.downloadApk(
+          asset = asset,
+          mirrorPrefix = mirrorPrefix,
+          forceRedownload = forceRedownload,
+        ) { progress ->
           _downloadState.value = KangDownloadUiState.Downloading(asset.name, progress)
         }
-        _downloadState.value = KangDownloadUiState.ReadyToInstall(apkFile)
+        _downloadState.value = KangDownloadUiState.ReadyToInstall(asset.name, apkFile)
         launchInstaller(context, manager, apkFile)
       } catch (cancelled: CancellationException) {
         _downloadState.value = KangDownloadUiState.Idle
@@ -458,6 +491,15 @@ private fun KangUpdateDialog(
     KangUpdateMirrors.resolvePrefix(mirrorId, customMirror)
   }
   val isDownloading = downloadState is KangDownloadUiState.Downloading
+  val readyApkFile = remember(selectedAsset, downloadState) {
+    val asset = selectedAsset ?: return@remember null
+    val dl = downloadState
+    when {
+      dl is KangDownloadUiState.Downloading -> null
+      dl is KangDownloadUiState.ReadyToInstall && dl.assetName == asset.name && dl.apkFile.isFile -> dl.apkFile
+      else -> manager.findCachedApk(asset)
+    }
+  }
 
   AlertDialog(
     onDismissRequest = { if (!isDownloading) onDismiss() },
@@ -563,29 +605,54 @@ private fun KangUpdateDialog(
               }
             }
           }
-          is KangDownloadUiState.ReadyToInstall -> {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-              Text("下载完成，可点击安装", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-              FilledTonalButton(
-                onClick = { KangUpdateCoordinator.launchInstaller(context, manager, dl.apkFile) },
-                shape = CircleShape,
+          else -> {
+            val readyFile = readyApkFile
+            val asset = selectedAsset
+            if (readyFile != null && asset != null) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
               ) {
-                Text("立即安装")
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Text(
+                    "已下载（${MediaFormatter.formatFileSize(readyFile.length())}），可直接安装",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
+                TextButton(
+                  onClick = {
+                    KangUpdateCoordinator.startDownloadAndInstall(
+                      context = context,
+                      asset = asset,
+                      mirrorPrefix = activeMirrorPrefix,
+                      forceRedownload = true,
+                    )
+                  },
+                ) {
+                  Text("重新下载")
+                }
               }
+            } else if (dl is KangDownloadUiState.Failed) {
+              Text(
+                dl.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+              )
             }
           }
-          is KangDownloadUiState.Failed -> {
-            Text(
-              dl.message,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.error,
-            )
-          }
-          KangDownloadUiState.Idle -> Unit
         }
 
         if (release.body.isNotBlank()) {
@@ -623,14 +690,27 @@ private fun KangUpdateDialog(
             Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
             Text("浏览器", modifier = Modifier.padding(start = 4.dp))
           }
-          Button(
-            onClick = {
-              KangUpdateCoordinator.startDownloadAndInstall(context, asset, activeMirrorPrefix)
-            },
-            shape = CircleShape,
-          ) {
-            Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-            Text("下载更新", modifier = Modifier.padding(start = 6.dp))
+          val readyFile = readyApkFile
+          if (readyFile != null) {
+            Button(
+              onClick = {
+                KangUpdateCoordinator.launchInstaller(context, manager, readyFile)
+              },
+              shape = CircleShape,
+            ) {
+              Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+              Text("立即安装", modifier = Modifier.padding(start = 6.dp))
+            }
+          } else {
+            Button(
+              onClick = {
+                KangUpdateCoordinator.startDownloadAndInstall(context, asset, activeMirrorPrefix)
+              },
+              shape = CircleShape,
+            ) {
+              Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+              Text("下载更新", modifier = Modifier.padding(start = 6.dp))
+            }
           }
         } else {
           Button(

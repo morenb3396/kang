@@ -210,15 +210,25 @@ class KangUpdateManager(
 
   fun currentVersionName(): String = BuildConfig.VERSION_NAME.substringBefore('-').trim()
 
-  fun cleanupOldApks() {
+  fun cleanupOldApks(currentVersion: String = currentVersionName()) {
     runCatching {
       val dir = File(context.cacheDir, UPDATE_CACHE_DIR)
+      val nowMs = System.currentTimeMillis()
       if (dir.isDirectory) {
         dir.listFiles()?.forEach { file ->
-          if (file.isFile && file.name.endsWith(".apk")) file.delete()
+          if (!file.isFile) return@forEach
+          if (shouldDeleteCachedFile(file.name, file.lastModified(), currentVersion, nowMs)) {
+            file.delete()
+          }
         }
       }
     }
+  }
+
+  fun findCachedApk(asset: KangReleaseAsset): File? {
+    val updatesDir = File(context.cacheDir, UPDATE_CACHE_DIR)
+    val targetFile = File(updatesDir, safeAssetFileName(asset.name))
+    return targetFile.takeIf { isCachedApkValid(it, asset.size) }
   }
 
   suspend fun checkForUpdate(
@@ -337,12 +347,19 @@ class KangUpdateManager(
   suspend fun downloadApk(
     asset: KangReleaseAsset,
     mirrorPrefix: String,
+    forceRedownload: Boolean = false,
     onProgress: (KangDownloadProgress) -> Unit,
   ): File = withContext(Dispatchers.IO) {
-    val downloadUrl = KangUpdateMirrors.applyMirror(asset.downloadUrl, mirrorPrefix)
     val updatesDir = File(context.cacheDir, UPDATE_CACHE_DIR).apply { mkdirs() }
-    val safeName = asset.name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "kang-update.apk" }
+    val safeName = safeAssetFileName(asset.name)
     val targetFile = File(updatesDir, safeName)
+    if (!forceRedownload && isCachedApkValid(targetFile, asset.size)) {
+      val len = targetFile.length()
+      onProgress(KangDownloadProgress(len, len))
+      return@withContext targetFile
+    }
+
+    val downloadUrl = KangUpdateMirrors.applyMirror(asset.downloadUrl, mirrorPrefix)
     val tempFile = File(updatesDir, "$safeName.part")
     if (tempFile.exists()) tempFile.delete()
 
@@ -536,6 +553,32 @@ class KangUpdateManager(
         htmlUrl = "https://github.com/$KANG_GITHUB_OWNER/$KANG_GITHUB_REPO/releases/tag/$tag",
         assets = assets,
       )
+    }
+
+    private const val CACHED_APK_MAX_AGE_MS = 3L * 24L * 60L * 60L * 1000L
+
+    internal fun safeAssetFileName(name: String): String {
+      return name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "kang-update.apk" }
+    }
+
+    internal fun isCachedApkValid(file: File, expectedSize: Long): Boolean {
+      if (!isLikelyValidApk(file)) return false
+      if (expectedSize > 0L && file.length() != expectedSize) return false
+      return true
+    }
+
+    internal fun shouldDeleteCachedFile(
+      fileName: String,
+      lastModifiedMs: Long,
+      currentVersion: String,
+      nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+      if (fileName.endsWith(".part", ignoreCase = true)) return true
+      if (!fileName.endsWith(".apk", ignoreCase = true)) return false
+      if (nowMs - lastModifiedMs > CACHED_APK_MAX_AGE_MS) return true
+      val versionInName = Regex("""(\d+\.\d+(?:\.\d+)*)""").find(fileName)?.groupValues?.getOrNull(1)
+        ?: return true
+      return !isNewerVersion(versionInName, currentVersion)
     }
 
     private fun isLikelyValidApk(file: File): Boolean {
