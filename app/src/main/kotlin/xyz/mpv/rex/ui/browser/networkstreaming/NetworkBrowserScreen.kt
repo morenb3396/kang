@@ -139,12 +139,6 @@ data class NetworkBrowserScreen(
         .sortedWith { a, b -> naturalPathComparator.compare(a.path, b.path) }
     }
 
-    val playbackStates by remember(database) { database.videoDataDao().observeAllPlaybackStates() }
-      .collectAsState(initial = emptyList())
-    val playbackStateMap = remember(playbackStates) {
-      playbackStates.associateBy { it.mediaTitle }
-    }
-
     val pinnedFolders by remember(preferenceStore) { KangPinnedFoldersStore.observe(preferenceStore) }
       .collectAsState(initial = emptyList())
     val isCurrentPinned = remember(pinnedFolders, connectionId, currentPath) {
@@ -278,7 +272,6 @@ data class NetworkBrowserScreen(
           folders = folders,
           videos = videos,
           images = images,
-          playbackStateMap = playbackStateMap,
           connectionId = connectionId,
           connectionName = connectionName,
           isLoading = isLoading && files.isEmpty(),
@@ -460,20 +453,11 @@ private fun BreadcrumbChip(
   }
 }
 
-private fun formatShortDuration(seconds: Int): String {
-  val safe = seconds.coerceAtLeast(0)
-  val h = safe / 3600
-  val m = (safe % 3600) / 60
-  val s = safe % 60
-  return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
-}
-
 @Composable
 private fun NetworkBrowserContent(
   folders: List<NetworkFile>,
   videos: List<NetworkFile>,
   images: List<NetworkFile>,
-  playbackStateMap: Map<String, PlaybackStateEntity>,
   connectionId: Long,
   connectionName: String,
   isLoading: Boolean,
@@ -626,27 +610,11 @@ private fun NetworkBrowserContent(
                 key = { it.path },
               ) { video ->
                 connection?.let { conn ->
-                  val state = playbackStateMap[SmbMediaReference.mediaIdentifier(connectionId, video.path)]
-                  val totalSeconds = state?.let { it.lastPosition + it.timeRemaining } ?: 0
-                  val progress = if (state != null && totalSeconds > 0 && state.lastPosition > 0) {
-                    (state.lastPosition.toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
-                  } else {
-                    null
-                  }
-                  val isWatched = state != null && (state.hasBeenWatched || (progress != null && progress >= 0.92f))
-                  val watchedLabel = when {
-                    isWatched -> "已看"
-                    state != null && state.lastPosition >= 5 -> "看到 ${formatShortDuration(state.lastPosition)}"
-                    else -> null
-                  }
                   NetworkVideoCard(
                     file = video,
                     connection = conn,
                     uiSettings = uiSettings,
                     onClick = { onVideoClick(video) },
-                    progressPercentage = progress,
-                    isWatched = isWatched,
-                    watchedLabel = watchedLabel,
                     modifier = Modifier,
                   )
                 }

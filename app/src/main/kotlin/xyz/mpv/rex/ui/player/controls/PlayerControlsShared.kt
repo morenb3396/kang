@@ -607,6 +607,10 @@ fun RenderPlayerButton(
           // Hide more options inside more options sheet
       } else {
           SmbReadRate()
+          xyz.mpv.rex.kang.player.PlayerQuickMemoryButton(
+            buttonSize = buttonSize,
+            onSeekToExact = { seconds -> viewModel.seekToExact(seconds) },
+          )
           SmbFavoriteButton(buttonSize = buttonSize)
           ControlsButton(
             Icons.Default.MoreVert,

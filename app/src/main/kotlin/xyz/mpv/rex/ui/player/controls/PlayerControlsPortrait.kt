@@ -145,6 +145,7 @@ fun TopRightPlayerControlsPortrait(
     shape = RoundedCornerShape(16.dp),
   ) {
     SmbReadRate()
+    xyz.mpv.rex.kang.player.PlayerQuickMemoryButton(buttonSize = 38.dp)
     SmbFavoriteButton(buttonSize = 38.dp)
     ControlsButton(
       icon = Icons.Default.MoreVert,

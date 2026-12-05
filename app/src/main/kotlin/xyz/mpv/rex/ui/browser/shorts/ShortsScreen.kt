@@ -1050,6 +1050,14 @@ private fun ShortPageItem(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(bottom = 48.dp, end = 16.dp),
+                videoKey = video.uri.toString(),
+                onQuickMemoryJump = { sec ->
+                    val total = MPVLib.getPropertyDouble("duration") ?: 0.0
+                    MPVLib.command("seek", sec.toString(), "absolute+exact")
+                    if (total > 0.0) {
+                        progress = (sec / total).toFloat().coerceIn(0f, 1f)
+                    }
+                },
                 isLoved = isLoved,
                 isBlocked = isBlocked,
                 isFreeModeEnabled = isFreeModeEnabled,
@@ -1399,6 +1407,8 @@ private fun MoreActionsSheet(
 @Composable
 private fun ActionColumn(
     modifier: Modifier = Modifier,
+    videoKey: String,
+    onQuickMemoryJump: (Double) -> Unit,
     isLoved: Boolean,
     isBlocked: Boolean,
     isFreeModeEnabled: Boolean,
@@ -1436,7 +1446,15 @@ private fun ActionColumn(
         }
         
         Spacer(modifier = Modifier.height(12.dp))
-        
+
+        xyz.mpv.rex.kang.player.ShortsQuickMemoryButton(
+            videoKey = videoKey,
+            currentPositionSeconds = { MPVLib.getPropertyDouble("time-pos") ?: 0.0 },
+            onJumpTo = onQuickMemoryJump,
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
         ActionButton(
             icon = Icons.Filled.Block, 
             label = if (isBlocked) stringResource(R.string.shorts_action_blocked) else stringResource(R.string.shorts_action_block), 

@@ -1039,7 +1039,26 @@ private fun ShortsVideoPlayer(
       }
     }
 
-    ShortsFavorite(favorite, "视频", onFavorite, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp))
+    Column(
+      modifier = Modifier
+        .align(Alignment.CenterEnd)
+        .padding(end = 12.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      ShortsFavorite(favorite, "视频", onFavorite, Modifier)
+      xyz.mpv.rex.kang.player.ShortsQuickMemoryButton(
+        videoKey = watched.uri,
+        currentPositionSeconds = { position },
+        onJumpTo = { sec ->
+          if (showsLiveFrame && hostView?.isExiting == false) {
+            MPVLib.command("seek", sec.toString(), "absolute+exact")
+            position = sec
+            onPosition(sec)
+          }
+        },
+      )
+    }
 
     if (holdingSpeed || speedLocked) {
       Surface(

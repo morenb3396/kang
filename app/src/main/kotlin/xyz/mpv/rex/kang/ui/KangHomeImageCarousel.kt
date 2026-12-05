@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,24 +92,18 @@ import xyz.mpv.rex.database.MpvExDatabase
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkProtocol
 import xyz.mpv.rex.domain.network.SmbMediaReference
-import xyz.mpv.rex.domain.network.smbInitialPath
-import xyz.mpv.rex.domain.network.smbShareName
-import xyz.mpv.rex.kang.catalog.CatalogAvailability
-import xyz.mpv.rex.kang.catalog.CatalogScanner
 import xyz.mpv.rex.kang.catalog.MediaKinds
 import xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader
-import xyz.mpv.rex.kang.catalog.ScanStatus
 import xyz.mpv.rex.kang.catalog.ShortsIndex
-import xyz.mpv.rex.kang.catalog.ShortsIndexRoot
 import xyz.mpv.rex.kang.catalog.friendlySmbImageError
 import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
-import xyz.mpv.rex.kang.catalog.normalizeRemotePath
 import xyz.mpv.rex.kang.catalog.shortsFavorites
 import xyz.mpv.rex.kang.recording.FlightRecording
 import xyz.mpv.rex.kang.recording.WatchedVideo
 import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.repository.NetworkRepository
+import xyz.mpv.rex.ui.browser.MainScreen
 import xyz.mpv.rex.ui.theme.kangGlass
 import kotlin.math.absoluteValue
 import kotlin.random.Random
@@ -122,53 +117,14 @@ internal data class HomeBannerImage(
   val uri: String get() = SmbMediaReference(serverId, path).toUri().toString()
 }
 
-/**
- * Process-scoped scan coordinator for Home image indexing so scanning continues cleanly
- * even if the user scrolls or switches tabs, without jumping away to Shorts.
- */
-private object HomeImageScanRunner {
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-  private var activeJob: Job? = null
-  private val _scanning = MutableStateFlow(false)
-  val scanning = _scanning.asStateFlow()
-
-  fun start(shortsIndex: ShortsIndex, connections: List<NetworkConnection>) {
-    if (_scanning.value) return
-    val smbServers = connections.filter { it.protocol == NetworkProtocol.SMB }
-    if (smbServers.isEmpty()) return
-    _scanning.value = true
-    activeJob = scope.launch {
-      try {
-        val configuredRoots = shortsIndex.roots().first()
-        val targets = if (configuredRoots.isNotEmpty()) {
-          configuredRoots.toList()
-        } else {
-          smbServers.map { server ->
-            ShortsIndexRoot(
-              serverId = server.id,
-              path = normalizeRemotePath(server.smbInitialPath),
-              share = "${server.host.lowercase()}:${server.port}/${server.smbShareName}",
-            )
-          }
-        }
-        for (root in targets) {
-          try {
-            shortsIndex.scan(root)
-          } catch (cancelled: CancellationException) {
-            throw cancelled
-          } catch (_: Exception) {
-            // Continue scanning remaining roots if one server is temporarily unreachable.
-          }
-        }
-      } finally {
-        _scanning.value = false
-      }
-    }
-  }
-}
-
 private const val HOME_BANNER_GROUP_SIZE = 5
+private const val HOME_BANNER_HISTORY_LIMIT = 20
 private const val SHUFFLE_COOLDOWN_MS = 350L
+
+private data class HomeBannerDeckSnapshot(
+  val items: List<HomeBannerImage>,
+  val activeIndex: Int,
+)
 
 private fun isGeneratedThumbnailImage(name: String): Boolean {
   val base = name.substringBeforeLast('.', name)
@@ -180,14 +136,20 @@ internal class HomeBannerState {
   var pool by mutableStateOf<List<HomeBannerImage>>(emptyList())
   var deck by mutableStateOf<List<HomeBannerImage>>(emptyList())
   var hasLoaded by mutableStateOf(false)
+  var hasConfiguredDirs by mutableStateOf(false)
   var isScanning by mutableStateOf(false)
   var shuffleSeed by mutableIntStateOf(1)
+  var lastSpinDirection by mutableIntStateOf(1)
   var savedPage by mutableIntStateOf(-1)
+  var pendingRestoreIndex by mutableIntStateOf(-1)
+  var historyCount by mutableIntStateOf(0)
   var activePageLoading by mutableStateOf(false)
   var lastShuffleAtMs by mutableLongStateOf(0L)
   var statusHint by mutableStateOf<String?>(null)
   var statusHintNonce by mutableIntStateOf(0)
-  var onStartScan: () -> Unit = {}
+  var onConfigureShortsDirs: () -> Unit = {}
+
+  private val deckHistory = ArrayDeque<HomeBannerDeckSnapshot>()
 
   private fun showHint(message: String) {
     statusHint = message
@@ -202,7 +164,10 @@ internal class HomeBannerState {
    * Shuffles to a fresh 5-image group with explicit cooldown & loading feedback so rapid clicks
    * never silently stall SMB loading without explaining why.
    */
-  fun shuffle(nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
+  fun shuffle(
+    currentIndex: Int = 0,
+    nowMs: Long = SystemClock.elapsedRealtime(),
+  ): Boolean {
     if (pool.size <= 1) {
       showHint(if (isScanning) "正在扫描服务器图片，请稍候" else "当前图库图片不足，暂无法换一组")
       return false
@@ -214,7 +179,22 @@ internal class HomeBannerState {
       return false
     }
 
+    if (deck.isNotEmpty()) {
+      deckHistory.addLast(
+        HomeBannerDeckSnapshot(
+          items = deck.toList(),
+          activeIndex = currentIndex.coerceIn(0, deck.lastIndex),
+        ),
+      )
+      while (deckHistory.size > HOME_BANNER_HISTORY_LIMIT) {
+        deckHistory.removeFirst()
+      }
+      historyCount = deckHistory.size
+    }
+
     lastShuffleAtMs = nowMs
+    lastSpinDirection = 1
+    pendingRestoreIndex = -1
     shuffleSeed++
     savedPage = -1
     if (pool.size > HOME_BANNER_GROUP_SIZE) {
@@ -234,6 +214,32 @@ internal class HomeBannerState {
     }
     return true
   }
+
+  /**
+   * Restores the previously shown image group and active photo index when the user long-presses
+   * the shuffle button.
+   */
+  fun restorePreviousDeck(): Boolean {
+    if (deckHistory.isEmpty()) {
+      showHint("还没有上一组图片可找回")
+      return false
+    }
+    val previous = deckHistory.removeLast()
+    historyCount = deckHistory.size
+    if (previous.items.isEmpty()) {
+      showHint("上一组图片已失效")
+      return false
+    }
+    lastSpinDirection = -1
+    deck = previous.items
+    pendingRestoreIndex = previous.activeIndex.coerceIn(0, previous.items.lastIndex)
+    savedPage = -1
+    shuffleSeed++
+    showHint(
+      if (deckHistory.isNotEmpty()) "已找回上一组（还可回退 ${deckHistory.size} 组）" else "已找回上一组图片",
+    )
+    return true
+  }
 }
 
 private object HomeBannerSession {
@@ -243,6 +249,8 @@ private object HomeBannerSession {
 /**
  * Backed by [HomeBannerSession] so navigating to the full-screen image viewer or switching tabs
  * and returning keeps the exact same 5-image group and page without auto-refreshing.
+ *
+ * Shares the exact same directory configuration & index as Shorts — never scans servers on its own.
  */
 @Composable
 internal fun rememberHomeBannerState(
@@ -252,59 +260,37 @@ internal fun rememberHomeBannerState(
   val database = koinInject<MpvExDatabase>()
   val repository = koinInject<NetworkRepository>()
   val shortsIndex = koinInject<ShortsIndex>()
-  val catalogScanner = koinInject<CatalogScanner>()
   val state = HomeBannerSession.state
 
   val indexedMedia by remember(database) { database.shortsIndexDao().observeAllMedia() }
     .collectAsState(initial = null)
+  val configuredRoots by remember(shortsIndex) { shortsIndex.roots() }
+    .collectAsState(initial = emptySet())
   val observedConnections by remember(repository) { repository.getAllConnections() }
     .collectAsState(initial = null)
-  val catalogDirs by remember(database) { database.catalogDao().observeAll() }
-    .collectAsState(initial = emptyList())
-  val homeScanning by HomeImageScanRunner.scanning.collectAsState()
-  val catalogJob by catalogScanner.job.collectAsState()
 
-  state.isScanning = homeScanning || catalogJob.status == ScanStatus.RUNNING
-  state.onStartScan = {
+  state.isScanning = false
+  state.hasConfiguredDirs = configuredRoots.isNotEmpty()
+  state.onConfigureShortsDirs = {
     val activeConnections = observedConnections ?: connections
     if (activeConnections.none { it.protocol == NetworkProtocol.SMB }) {
       onNeedServer()
     } else {
-      HomeImageScanRunner.start(shortsIndex, activeConnections)
+      MainScreen.requestShorts()
     }
   }
 
-  LaunchedEffect(indexedMedia, observedConnections, catalogDirs) {
+  LaunchedEffect(indexedMedia, observedConnections, configuredRoots) {
     val currentMedia = indexedMedia ?: return@LaunchedEffect
     val currentConnections = observedConnections ?: return@LaunchedEffect
     val connectionMap = currentConnections.associateBy { it.id }
     val builtPool = withContext(Dispatchers.IO) {
-      val fromIndex = currentMedia.asSequence()
+      if (configuredRoots.isEmpty()) return@withContext emptyList()
+      val rawPool = currentMedia.asSequence()
         .filter { MediaKinds.isImage(it.name) && it.serverId in connectionMap }
         .distinctBy { it.serverId to it.path }
         .map { HomeBannerImage(it.serverId, it.path, it.name, it.lastModified) }
         .toList()
-      val rawPool = if (fromIndex.isNotEmpty()) {
-        fromIndex
-      } else {
-        val collected = linkedMapOf<Pair<Long, String>, HomeBannerImage>()
-        val imageDirs = catalogDirs
-          .filter { it.availability == CatalogAvailability.AVAILABLE && it.imageCount > 0 && it.serverId in connectionMap }
-          .take(8)
-        for (dir in imageDirs) {
-          val conn = connectionMap[dir.serverId] ?: continue
-          val entries = repository.listFiles(conn, dir.path.ifBlank { "/" }).getOrNull().orEmpty()
-          for (entry in entries) {
-            if (!entry.isDirectory && MediaKinds.isImage(entry.name)) {
-              val normalized = normalizeRemotePath(entry.path)
-              collected[dir.serverId to normalized] = HomeBannerImage(dir.serverId, normalized, entry.name, entry.lastModified)
-              if (collected.size >= 120) break
-            }
-          }
-          if (collected.size >= 120) break
-        }
-        collected.values.toList()
-      }
       // Prefer full-resolution originals over export-generated *_thumb.* files when originals exist.
       val originals = rawPool.filterNot { isGeneratedThumbnailImage(it.name) }
       if (originals.isNotEmpty()) originals else rawPool
@@ -410,14 +396,14 @@ internal fun KangHomeImageCarousel(
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(
-            "图库橱窗",
+            "随心划",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
           )
           Text(
-            if (state.isScanning) "正在扫描服务器中的图片，完成后自动展示…"
-            else "扫描服务器图片后，可在此无限滑动浏览",
+            if (state.hasConfiguredDirs) "当前 Shorts 目录中暂无图片，可在 Shorts 调整目录"
+            else "与 Shorts 共用目录，前往选择后自动展示图片",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,
@@ -426,15 +412,14 @@ internal fun KangHomeImageCarousel(
         Surface(
           onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            state.onStartScan()
+            state.onConfigureShortsDirs()
           },
-          enabled = !state.isScanning,
           shape = CircleShape,
-          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (state.isScanning) 0.52f else 0.88f),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
           contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ) {
           Text(
-            if (state.isScanning) "扫描中" else "扫描",
+            if (state.hasConfiguredDirs) "去 Shorts" else "去设置",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -457,7 +442,10 @@ internal fun KangHomeImageCarousel(
   LaunchedEffect(state.shuffleSeed, deck.size) {
     if (state.savedPage < 0 && deck.isNotEmpty()) {
       val mid = Int.MAX_VALUE / 2
-      val target = mid - (mid % deck.size)
+      val base = mid - (mid % deck.size)
+      val restoreOffset = state.pendingRestoreIndex.takeIf { it in deck.indices } ?: 0
+      val target = base + restoreOffset
+      state.pendingRestoreIndex = -1
       pagerState.scrollToPage(target)
       state.savedPage = target
     }
@@ -550,7 +538,10 @@ internal fun KangHomeImageCarousel(
     LaunchedEffect(state.shuffleSeed) {
       if (state.shuffleSeed > 1) {
         shuffleSpin.snapTo(0f)
-        shuffleSpin.animateTo(180f, animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium))
+        shuffleSpin.animateTo(
+          targetValue = 180f * state.lastSpinDirection,
+          animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        )
         shuffleSpin.snapTo(0f)
       }
     }
@@ -609,11 +600,16 @@ internal fun KangHomeImageCarousel(
         )
         BannerGlassIconButton(
           icon = Icons.Default.Shuffle,
-          contentDescription = "随机换一组",
+          contentDescription = "点击随机换一组，长按找回上一组",
           iconRotation = shuffleSpin.value,
+          showDotBadge = state.historyCount > 0,
           onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            state.shuffle()
+            state.shuffle(currentIndex = currentIndex)
+          },
+          onLongClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            state.restorePreviousDeck()
           },
         )
       }
@@ -705,6 +701,7 @@ internal fun KangHomeImageCarousel(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BannerGlassIconButton(
   icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -713,7 +710,9 @@ private fun BannerGlassIconButton(
   iconTint: Color = Color.White,
   iconRotation: Float = 0f,
   iconScale: Float = 1f,
+  showDotBadge: Boolean = false,
   onClick: () -> Unit,
+  onLongClick: (() -> Unit)? = null,
 ) {
   Box(
     modifier = Modifier
@@ -721,7 +720,18 @@ private fun BannerGlassIconButton(
       .clip(CircleShape)
       .background(Color.Black.copy(alpha = if (enabled) 0.42f else 0.24f))
       .border(0.8.dp, Color.White.copy(alpha = if (enabled) 0.24f else 0.12f), CircleShape)
-      .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+      .then(
+        if (onLongClick != null) {
+          Modifier.combinedClickable(
+            enabled = enabled,
+            role = Role.Button,
+            onClick = onClick,
+            onLongClick = onLongClick,
+          )
+        } else {
+          Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        },
+      ),
     contentAlignment = Alignment.Center,
   ) {
     Icon(
@@ -736,6 +746,15 @@ private fun BannerGlassIconButton(
           scaleY = iconScale
         },
     )
+    if (showDotBadge) {
+      Box(
+        modifier = Modifier
+          .align(Alignment.TopEnd)
+          .padding(top = 5.dp, end = 5.dp)
+          .size(5.dp)
+          .background(MaterialTheme.colorScheme.primary, CircleShape),
+      )
+    }
   }
 }
 

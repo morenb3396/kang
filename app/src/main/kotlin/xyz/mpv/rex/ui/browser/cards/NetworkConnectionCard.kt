@@ -14,10 +14,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
@@ -174,10 +174,11 @@ fun NetworkConnectionCard(
           )
         }
 
-        PrimaryAction(
-          isConnecting = isConnecting,
-          isConnected = isConnected,
-          onBrowse = { onBrowse(connection) },
+        Icon(
+          imageVector = Icons.Filled.ChevronRight,
+          contentDescription = stringResource(R.string.network_connection_browse),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+          modifier = Modifier.size(22.dp),
         )
       }
 
@@ -237,57 +238,6 @@ fun NetworkConnectionCard(
       },
       onDismiss = { showOptionsSheet = false },
     )
-  }
-}
-
-/**
- * Direct folder-entry action: tapping always opens the share and auto-connects on demand.
- */
-@Composable
-private fun PrimaryAction(
-  isConnecting: Boolean,
-  isConnected: Boolean,
-  onBrowse: () -> Unit,
-) {
-  val shape = MaterialTheme.shapes.large
-  Surface(
-    onClick = onBrowse,
-    shape = shape,
-    color = if (isConnected) {
-      MaterialTheme.colorScheme.primaryContainer
-    } else {
-      MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
-    },
-    contentColor = if (isConnected) {
-      MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-      MaterialTheme.colorScheme.onSecondaryContainer
-    },
-  ) {
-    Column(
-      modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      if (isConnecting) {
-        CircularProgressIndicator(
-          modifier = Modifier.size(22.dp),
-          strokeWidth = 2.dp,
-          color = MaterialTheme.colorScheme.primary,
-        )
-      } else {
-        Icon(
-          imageVector = Icons.Filled.FolderOpen,
-          contentDescription = null,
-          modifier = Modifier.size(24.dp),
-        )
-      }
-      Text(
-        text = stringResource(R.string.network_connection_browse),
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(top = if (isConnecting) 2.dp else 0.dp),
-      )
-    }
   }
 }
 

@@ -618,7 +618,7 @@ private fun KangImageGalleryContent(
           .padding(horizontal = 14.dp, vertical = 6.dp),
       ) {
         Text(
-          text = "${(currentPageIndex + 1).coerceIn(1, total.coerceAtLeast(1))} / $total · 双指缩放 / 双击滑动缩放",
+          text = "${(currentPageIndex + 1).coerceIn(1, total.coerceAtLeast(1))} / $total",
           color = Color.White.copy(alpha = 0.90f),
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.Medium,

@@ -116,6 +116,8 @@ object MainScreen : Screen {
   }
 
   fun requestSettings() = requestTab(3)
+
+  fun requestShorts() = requestTab(4)
   
   fun requestPreviousTab() {
     _tabRequest.tryEmit(persistentPreviousTab)
