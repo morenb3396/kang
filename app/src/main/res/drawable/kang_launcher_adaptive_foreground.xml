@@ -1,6 +1,66 @@
 <?xml version="1.0" encoding="utf-8"?>
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@drawable/kang_launcher_artwork"
-    android:insetLeft="4dp"
-    android:insetRight="4dp"
-    android:insetBottom="8dp" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle grounding shadow -->
+    <group android:translateY="1.1">
+        <path
+            android:fillColor="#16131822"
+            android:pathData="M33.54,27.54 L42.06,27.54 A2.0,2.0 0 0,1 44.06,29.54 L44.06,78.46 A2.0,2.0 0 0,1 42.06,80.46 L33.54,80.46 A2.0,2.0 0 0,1 31.54,78.46 L31.54,29.54 A2.0,2.0 0 0,1 33.54,27.54 Z" />
+        <path
+            android:fillColor="#141E2B3D"
+            android:pathData="M63.90,27.54 L76.30,27.54 L59.30,54.00 L76.30,80.46 L63.90,80.46 L46.90,54.00 Z" />
+        <path
+            android:fillColor="#16131822"
+            android:pathData="M67.00,47.90 Q67.00,46.80 67.94,47.37 L78.06,53.43 Q79.00,54.00 78.06,54.57 L67.94,60.63 Q67.00,61.20 67.00,60.10 Z" />
+    </group>
+
+    <!-- Left vertical K pillar (deep graphite) -->
+    <path android:pathData="M33.54,27.54 L42.06,27.54 A2.0,2.0 0 0,1 44.06,29.54 L44.06,78.46 A2.0,2.0 0 0,1 42.06,80.46 L33.54,80.46 A2.0,2.0 0 0,1 31.54,78.46 L31.54,29.54 A2.0,2.0 0 0,1 33.54,27.54 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="37.8"
+                android:startY="27.54"
+                android:endX="37.8"
+                android:endY="80.46">
+                <item android:color="#FF27303F" android:offset="0.0" />
+                <item android:color="#FF131822" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Right K chevron arms (muted slate blue) -->
+    <path android:pathData="M63.90,27.54 L76.30,27.54 L59.30,54.00 L76.30,80.46 L63.90,80.46 L46.90,54.00 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="70.0"
+                android:startY="27.54"
+                android:endX="56.0"
+                android:endY="80.46">
+                <item android:color="#FF506D8E" android:offset="0.0" />
+                <item android:color="#FF354B67" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Nested play triangle (deep graphite) -->
+    <path android:pathData="M67.00,47.90 Q67.00,46.80 67.94,47.37 L78.06,53.43 Q79.00,54.00 78.06,54.57 L67.94,60.63 Q67.00,61.20 67.00,60.10 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="67.0"
+                android:startY="46.8"
+                android:endX="79.0"
+                android:endY="61.2">
+                <item android:color="#FF293242" android:offset="0.0" />
+                <item android:color="#FF171D28" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
