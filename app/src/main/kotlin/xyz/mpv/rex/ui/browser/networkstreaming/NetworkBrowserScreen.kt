@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import org.koin.compose.koinInject
 import xyz.mpv.rex.database.MpvExDatabase
@@ -313,9 +315,8 @@ data class NetworkBrowserScreen(
     }
 
     selectedImage?.let { image ->
-      val dao = koinInject<NetworkConnectionDao>()
       val server by androidx.compose.runtime.produceState<NetworkConnection?>(null, connectionId) {
-        value = dao.getConnectionById(connectionId)
+        value = repository.getConnectionById(connectionId)
       }
       server?.let {
         KangImageGallery(
@@ -487,12 +488,11 @@ private fun NetworkBrowserContent(
   onMangaModeClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val dao = koinInject<NetworkConnectionDao>()
   val repository = koinInject<NetworkRepository>()
   var connection by remember { mutableStateOf<NetworkConnection?>(null) }
 
   LaunchedEffect(connectionId) {
-    connection = dao.getConnectionById(connectionId)
+    connection = repository.getConnectionById(connectionId)
   }
 
   when {
@@ -503,23 +503,45 @@ private fun NetworkBrowserContent(
           .padding(bottom = 64.dp),
         contentAlignment = Alignment.Center,
       ) {
-        CircularProgressIndicator(
-          modifier = Modifier.size(48.dp),
-          color = MaterialTheme.colorScheme.primary,
-        )
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(44.dp),
+            color = MaterialTheme.colorScheme.primary,
+          )
+          Text(
+            text = "正在连接并加载目录…",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
       }
     }
 
     error != null -> {
+      val retryScope = androidx.compose.runtime.rememberCoroutineScope()
       Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
       ) {
-        EmptyState(
-          icon = Icons.Filled.Folder,
-          title = "无法读取文件夹",
-          message = error,
-        )
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          EmptyState(
+            icon = Icons.Filled.Folder,
+            title = "无法读取文件夹",
+            message = error,
+          )
+          FilledTonalButton(
+            onClick = { retryScope.launch { onRefresh() } },
+            shape = CircleShape,
+          ) {
+            Text("重试连接")
+          }
+        }
       }
     }
 

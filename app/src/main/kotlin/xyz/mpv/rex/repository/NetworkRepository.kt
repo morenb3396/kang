@@ -28,7 +28,10 @@ class NetworkRepository(
 ) {
   // Active network clients
   private val activeClients = ConcurrentHashMap<Long, NetworkClient>()
-  private val openReconnectMutex = Mutex()
+  private val connectMutexes = ConcurrentHashMap<Long, Mutex>()
+
+  private fun mutexFor(connectionId: Long): Mutex =
+    connectMutexes.computeIfAbsent(connectionId) { Mutex() }
 
   // Connection statuses
   private val _connectionStatuses = MutableStateFlow<Map<Long, ConnectionStatus>>(emptyMap())
@@ -38,6 +41,11 @@ class NetworkRepository(
    * Get all saved connections as a Flow
    */
   fun getAllConnections(): Flow<List<NetworkConnection>> = dao.getAllConnections()
+
+  /**
+   * Get all saved connections with decrypted credentials.
+   */
+  suspend fun getAllConnectionsList(): List<NetworkConnection> = dao.getAllConnectionsList().map(::withCredential)
 
   /**
    * Get connections that should auto-connect on launch
@@ -158,32 +166,75 @@ class NetworkRepository(
   }
 
   /**
-   * Connect to a network share
+   * Connect to a network share. Concurrent calls for the same connection coalesce cleanly.
+   * When [silent] is true (background warm-up on launch), failures do not surface an error banner.
    */
-  suspend fun connect(connection: NetworkConnection): Result<Unit> {
-    val securedConnection = withCredential(connection)
-    // Update status to connecting
-    updateConnectionStatus(
-      connection.id,
-      ConnectionStatus(
-        connectionId = connection.id,
-        isConnecting = true,
-      ),
-    )
+  suspend fun connect(
+    connection: NetworkConnection,
+    silent: Boolean = false,
+    forceReconnect: Boolean = false,
+  ): Result<Unit> = ensureConnected(connection, silent = silent, forceReconnect = forceReconnect).map {}
 
-    return try {
-      // Create client for this connection
-      val client = NetworkClientFactory.createClient(securedConnection)
+  /**
+   * Returns a live, connected [NetworkClient] for [connection], connecting automatically on demand.
+   */
+  suspend fun ensureConnected(
+    connection: NetworkConnection,
+    silent: Boolean = false,
+    forceReconnect: Boolean = false,
+  ): Result<NetworkClient> {
+    val dbConnection = if (connection.id > 0) dao.getConnectionById(connection.id) else null
+    val resolvedConnection = dbConnection?.copy(
+      path = connection.path.takeIf { it.isNotBlank() && it != "/" } ?: dbConnection.path,
+      port = connection.port.takeIf { it > 0 } ?: dbConnection.port,
+    )?.let(::withCredential) ?: withCredential(connection)
 
-      // Attempt to connect
-      client.connect().onSuccess {
-        // Store the active client
+    if (!forceReconnect) {
+      val fastExisting = activeClients[connection.id]
+      if (fastExisting != null && fastExisting.isConnected() && fastExisting.connection.path == resolvedConnection.path) {
+        if (_connectionStatuses.value[connection.id]?.isConnected != true) {
+          updateConnectionStatus(
+            connection.id,
+            ConnectionStatus(connectionId = connection.id, isConnected = true, isConnecting = false),
+          )
+        }
+        return Result.success(fastExisting)
+      }
+    }
+
+    return mutexFor(connection.id).withLock {
+      val existing = activeClients[connection.id]
+      if (!forceReconnect && existing != null && existing.isConnected() && existing.connection.path == resolvedConnection.path) {
+        if (_connectionStatuses.value[connection.id]?.isConnected != true) {
+          updateConnectionStatus(
+            connection.id,
+            ConnectionStatus(connectionId = connection.id, isConnected = true, isConnecting = false),
+          )
+        }
+        return@withLock Result.success(existing)
+      }
+
+      if (existing != null) {
+        runCatching { existing.disconnect() }
+        activeClients.remove(connection.id, existing)
+      }
+
+      updateConnectionStatus(
+        connection.id,
+        ConnectionStatus(
+          connectionId = connection.id,
+          isConnected = false,
+          isConnecting = true,
+        ),
+      )
+
+      try {
+        val client = NetworkClientFactory.createClient(resolvedConnection)
+        client.connect().getOrThrow()
         activeClients[connection.id] = client
-
-        // Update last connected time
-        dao.updateLastConnected(connection.id, System.currentTimeMillis())
-
-        // Update status to connected
+        if (connection.id > 0) {
+          runCatching { dao.updateLastConnected(connection.id, System.currentTimeMillis()) }
+        }
         updateConnectionStatus(
           connection.id,
           ConnectionStatus(
@@ -192,32 +243,25 @@ class NetworkRepository(
             isConnecting = false,
           ),
         )
-      }.onFailure { e ->
-        // Update status with error
+        Result.success(client)
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        updateConnectionStatus(
+          connection.id,
+          ConnectionStatus(connectionId = connection.id, isConnected = false, isConnecting = false),
+        )
+        throw cancelled
+      } catch (e: Exception) {
         updateConnectionStatus(
           connection.id,
           ConnectionStatus(
             connectionId = connection.id,
             isConnected = false,
             isConnecting = false,
-            error = e.message ?: "Connection failed",
+            error = if (silent) null else (e.message ?: "连接失败"),
           ),
         )
-        throw e
+        Result.failure(e)
       }
-      Result.success(Unit)
-    } catch (e: Exception) {
-      // Update status with error
-      updateConnectionStatus(
-        connection.id,
-        ConnectionStatus(
-          connectionId = connection.id,
-          isConnected = false,
-          isConnecting = false,
-          error = e.message ?: "Connection failed",
-        ),
-      )
-      Result.failure(e)
     }
   }
 
@@ -257,7 +301,7 @@ class NetworkRepository(
     }
 
   /**
-   * List files in a directory on a network share
+   * List files in a directory on a network share, auto-connecting (and retrying once on stale session).
    */
   suspend fun listFiles(
     connection: NetworkConnection,
@@ -273,32 +317,17 @@ class NetworkRepository(
           client.disconnect()
         }
       } else {
-        // Always fetch the latest connection from database to ensure we have current credentials
-        val dbConnection = dao.getConnectionById(connection.id)
-        val latestConnection = dbConnection?.copy(
-          path = connection.path.takeIf { it.isNotBlank() && it != "/" } ?: dbConnection.path,
-          port = connection.port.takeIf { it > 0 } ?: dbConnection.port,
-        )?.let(::withCredential) ?: withCredential(connection)
-
-        // Check if we have an active client
-        val existingClient = activeClients[connection.id]
-
-        // If no client exists, or if connection details have changed, create a new one
-        val client = if (existingClient == null || !existingClient.isConnected() || existingClient.connection.path != latestConnection.path) {
-          existingClient?.disconnect()
-          // Create new client with latest connection settings
-          NetworkClientFactory.createClient(latestConnection).also { newClient ->
-            newClient.connect().getOrThrow()
-            activeClients[connection.id] = newClient
-          }
-        } else {
-          existingClient
+        val clientUsed = ensureConnected(connection).getOrThrow()
+        try {
+          clientUsed.listFiles(path).getOrThrow().let { Result.success(it) }
+        } catch (e: Exception) {
+          if (e is kotlinx.coroutines.CancellationException) throw e
+          val refreshed = ensureConnected(connection, forceReconnect = activeClients[connection.id] === clientUsed).getOrThrow()
+          refreshed.listFiles(path)
         }
-
-        // List files
-        client.listFiles(path)
       }
     } catch (e: Exception) {
+      if (e is kotlinx.coroutines.CancellationException) throw e
       Result.failure(e)
     }
 
@@ -309,54 +338,34 @@ class NetworkRepository(
 
   /** Opens a read-only remote stream; callers own and must close the returned stream. */
   suspend fun openFile(connection: NetworkConnection, path: String): Result<InputStream> = runCatching {
-    val existing = activeClients[connection.id]
-    if (existing == null || !existing.isConnected()) {
-      openReconnectMutex.withLock {
-        val current = activeClients[connection.id]
-        if (current == null || !current.isConnected()) {
-          connect(connection).getOrThrow()
-        }
-      }
-    }
-    val clientUsed = activeClients[connection.id] ?: error("服务器连接不可用")
+    val clientUsed = ensureConnected(connection, silent = true).getOrThrow()
     try {
       clientUsed.getFileStream(path).getOrThrow()
     } catch (e: Exception) {
       if (e is kotlinx.coroutines.CancellationException) throw e
       // Reconnect once if this specific client went stale mid-flight.
-      openReconnectMutex.withLock {
-        if (activeClients[connection.id] === clientUsed) {
-          connect(connection).getOrThrow()
-        }
-      }
-      activeClients[connection.id]?.getFileStream(path)?.getOrThrow()
-        ?: error("服务器连接不可用")
+      val refreshed = ensureConnected(
+        connection = connection,
+        silent = true,
+        forceReconnect = activeClients[connection.id] === clientUsed,
+      ).getOrThrow()
+      refreshed.getFileStream(path).getOrThrow()
     }
   }
 
   /** Writes (creates or overwrites) a small sync/config file on the remote share. */
   suspend fun writeFile(connection: NetworkConnection, path: String, bytes: ByteArray): Result<Unit> = runCatching {
-    val existing = activeClients[connection.id]
-    if (existing == null || !existing.isConnected()) {
-      openReconnectMutex.withLock {
-        val current = activeClients[connection.id]
-        if (current == null || !current.isConnected()) {
-          connect(connection).getOrThrow()
-        }
-      }
-    }
-    val clientUsed = activeClients[connection.id] ?: error("服务器连接不可用")
+    val clientUsed = ensureConnected(connection, silent = true).getOrThrow()
     try {
       clientUsed.writeFile(path, bytes).getOrThrow()
     } catch (e: Exception) {
       if (e is kotlinx.coroutines.CancellationException) throw e
-      openReconnectMutex.withLock {
-        if (activeClients[connection.id] === clientUsed) {
-          connect(connection).getOrThrow()
-        }
-      }
-      activeClients[connection.id]?.writeFile(path, bytes)?.getOrThrow()
-        ?: error("服务器连接不可用")
+      val refreshed = ensureConnected(
+        connection = connection,
+        silent = true,
+        forceReconnect = activeClients[connection.id] === clientUsed,
+      ).getOrThrow()
+      refreshed.writeFile(path, bytes).getOrThrow()
     }
   }
 

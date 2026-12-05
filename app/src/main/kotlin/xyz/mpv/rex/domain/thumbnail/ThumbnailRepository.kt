@@ -1210,11 +1210,15 @@ class ThumbnailRepository(
                   Log.w("ThumbnailRepository", "Local proxy unavailable, skipping thumbnail for $path")
                   return@withPermit null
                 }
+                val resolvedConnection = networkRepository?.getConnectionById(connection.id) ?: connection
+                if (resolvedConnection.id > 0L) {
+                  networkRepository?.ensureConnected(resolvedConnection, silent = true)
+                }
                 val streamId = "thumb_${connection.id}_${path.hashCode()}_${System.nanoTime()}"
 
                 val localUrl = proxy.registerStream(
                   streamId = streamId,
-                  connection = networkRepository?.getConnectionById(connection.id) ?: connection,
+                  connection = resolvedConnection,
                   filePath = path,
                   fileSize = size,
                   mimeType = mimeType,

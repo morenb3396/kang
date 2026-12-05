@@ -89,7 +89,7 @@ fun NetworkConnectionCard(
       modifier = Modifier
         .fillMaxWidth()
         .combinedClickable(
-          onClick = {},
+          onClick = { onBrowse(connection) },
           onLongClick = {
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             showOptionsSheet = true
@@ -97,7 +97,7 @@ fun NetworkConnectionCard(
         )
         .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-      // Hero row: protocol avatar + name/subtitle + big primary action
+      // Hero row: protocol avatar + name/subtitle + direct browse action
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -130,14 +130,36 @@ fun NetworkConnectionCard(
           modifier = Modifier.weight(1f),
           verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          Text(
-            text = connection.name,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = connection.name,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+            when {
+              isConnected -> {
+                Box(
+                  modifier = Modifier
+                    .size(7.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+                )
+              }
+              isConnecting -> {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(11.dp),
+                  strokeWidth = 1.6.dp,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+            }
+          }
           Text(
             text = stringResource(
               R.string.network_connection_protocol_host,
@@ -155,7 +177,6 @@ fun NetworkConnectionCard(
         PrimaryAction(
           isConnecting = isConnecting,
           isConnected = isConnected,
-          onConnect = { onConnect(connection) },
           onBrowse = { onBrowse(connection) },
         )
       }
@@ -220,64 +241,51 @@ fun NetworkConnectionCard(
 }
 
 /**
- * Big trailing icon-over-label action that takes the status chip's place:
- * Connect (offline) / Browse (connected) / Connecting (progress).
+ * Direct folder-entry action: tapping always opens the share and auto-connects on demand.
  */
 @Composable
 private fun PrimaryAction(
   isConnecting: Boolean,
   isConnected: Boolean,
-  onConnect: () -> Unit,
   onBrowse: () -> Unit,
 ) {
   val shape = MaterialTheme.shapes.large
-
-  if (isConnecting) {
-    Surface(
-      shape = shape,
-      color = MaterialTheme.colorScheme.surfaceContainerHighest,
-      contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    ) {
-      Column(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        CircularProgressIndicator(
-          modifier = Modifier.size(22.dp),
-          strokeWidth = 2.dp,
-          color = MaterialTheme.colorScheme.primary,
-        )
-        Text(
-          text = stringResource(R.string.network_connection_connecting),
-          style = MaterialTheme.typography.labelMedium,
-          modifier = Modifier.padding(top = 2.dp),
-        )
-      }
-    }
-    return
-  }
-
   Surface(
-    onClick = { if (isConnected) onBrowse() else onConnect() },
+    onClick = onBrowse,
     shape = shape,
-    color = MaterialTheme.colorScheme.primaryContainer,
-    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    color = if (isConnected) {
+      MaterialTheme.colorScheme.primaryContainer
+    } else {
+      MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+    },
+    contentColor = if (isConnected) {
+      MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+      MaterialTheme.colorScheme.onSecondaryContainer
+    },
   ) {
     Column(
       modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      Icon(
-        imageVector = if (isConnected) Icons.Filled.FolderOpen else Icons.Filled.Link,
-        contentDescription = null,
-        modifier = Modifier.size(26.dp),
-      )
+      if (isConnecting) {
+        CircularProgressIndicator(
+          modifier = Modifier.size(22.dp),
+          strokeWidth = 2.dp,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      } else {
+        Icon(
+          imageVector = Icons.Filled.FolderOpen,
+          contentDescription = null,
+          modifier = Modifier.size(24.dp),
+        )
+      }
       Text(
-        text = stringResource(
-          if (isConnected) R.string.network_connection_browse else R.string.network_connection_connect
-        ),
+        text = stringResource(R.string.network_connection_browse),
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(top = if (isConnecting) 2.dp else 0.dp),
       )
     }
   }

@@ -39,7 +39,10 @@ class NetworkStreamingViewModel(
 
   fun addConnection(connection: NetworkConnection) {
     viewModelScope.launch {
-      repository.addConnection(connection)
+      val id = repository.addConnection(connection)
+      repository.getConnectionById(id)?.let { saved ->
+        repository.connect(saved, silent = true)
+      }
     }
   }
 
@@ -65,13 +68,6 @@ class NetworkStreamingViewModel(
   fun disconnect(connection: NetworkConnection) {
     viewModelScope.launch {
       repository.disconnect(connection)
-    }
-  }
-
-  override fun onCleared() {
-    super.onCleared()
-    viewModelScope.launch {
-      repository.disconnectAll()
     }
   }
 

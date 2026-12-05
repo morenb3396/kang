@@ -64,6 +64,7 @@ import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerDefaults
 import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerStateManager
 import xyz.mpv.rex.ui.browser.LocalNavigationBarHeight
 import xyz.mpv.rex.ui.welcome.WelcomeScreen
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -425,36 +426,29 @@ class MainActivity : FragmentActivity() {
   }
 
   /**
-   * Auto-connect to network connections that are marked for auto-connection
+   * Silently warm up all saved network connections in the background when the app opens so
+   * covers, folders, and playback are ready immediately without requiring a manual "Connect" tap.
    */
   private suspend fun autoConnectToNetworks() {
-    // Delay auto-connect to let UI settle first
-    kotlinx.coroutines.delay(500)
-    
-    // Use coroutineScope for properly structured concurrency
+    kotlinx.coroutines.delay(250)
     withContext(Dispatchers.IO) {
       try {
-        val autoConnectConnections = networkRepository.getAutoConnectConnections()
-        autoConnectConnections.forEach { connection ->
-          withContext(Dispatchers.Main) {
-            Log.d("MainActivity", "Auto-connecting to: ${connection.name}")
+        val savedConnections = networkRepository.getAllConnectionsList()
+        kotlinx.coroutines.coroutineScope {
+          savedConnections.forEach { connection ->
+            launch {
+              networkRepository.connect(connection, silent = true)
+                .onSuccess {
+                  Log.d("MainActivity", "Auto-warmed connection: ${connection.name}")
+                }
+                .onFailure { e ->
+                  Log.d("MainActivity", "Background warm-up skipped for ${connection.name}: ${e.message}")
+                }
+            }
           }
-          networkRepository.connect(connection)
-            .onSuccess {
-              withContext(Dispatchers.Main) {
-                Log.d("MainActivity", "Auto-connected successfully: ${connection.name}")
-              }
-            }
-            .onFailure { e ->
-              withContext(Dispatchers.Main) {
-                Log.e("MainActivity", "Auto-connect failed for ${connection.name}: ${e.message}")
-              }
-            }
         }
       } catch (e: Exception) {
-        withContext(Dispatchers.Main) {
-          Log.e("MainActivity", "Error during auto-connect", e)
-        }
+        Log.e("MainActivity", "Error during background network warm-up", e)
       }
     }
   }

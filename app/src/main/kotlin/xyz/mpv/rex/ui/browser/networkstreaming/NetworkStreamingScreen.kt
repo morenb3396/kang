@@ -495,16 +495,14 @@ object NetworkStreamingScreen : Screen {
                 onEdit = { conn -> editingConnection = conn },
                 onDelete = { conn -> viewModel.deleteConnection(conn) },
                 onBrowse = { conn ->
-                  // Navigate to browser screen if connected
-                  if (status?.isConnected == true) {
-                    backstack.add(
-                      NetworkBrowserScreen(
-                        connectionId = conn.id,
-                        connectionName = conn.name,
-                        currentPath = if (conn.protocol == NetworkProtocol.SMB) conn.smbInitialPath.ifEmpty { "/" } else "/",
-                      ),
-                    )
-                  }
+                  // Always enter directly — NetworkRepository auto-connects on demand.
+                  backstack.add(
+                    NetworkBrowserScreen(
+                      connectionId = conn.id,
+                      connectionName = conn.name,
+                      currentPath = if (conn.protocol == NetworkProtocol.SMB) conn.smbInitialPath.ifEmpty { "/" } else "/",
+                    ),
+                  )
                 },
                 onAutoConnectChange = { conn, autoConnect ->
                   viewModel.updateConnection(conn.copy(autoConnect = autoConnect))
