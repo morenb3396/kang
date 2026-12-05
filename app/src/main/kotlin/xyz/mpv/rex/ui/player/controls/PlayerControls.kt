@@ -1435,29 +1435,45 @@ fun PlayerControls(
           }
 
           key(playlistIndex, mediaIdentifier.ifBlank { mediaTitle }) {
+            var usedFineScrub by remember { mutableStateOf(false) }
+            var lastFineTarget by remember { mutableStateOf(-1f) }
             SeekbarWithTimers(
               position = { precisePosition },
               duration = effectiveDuration,
+              onFineScrubStateChange = { snap ->
+                if (snap != null) {
+                  lastFineTarget = snap.positionSeconds
+                  if (snap.everEnteredFine) {
+                    usedFineScrub = true
+                    if (isCloseToStart) {
+                      isCloseToStart = false
+                      viewModel.playerUpdate.value = PlayerUpdates.None
+                    }
+                  }
+                }
+              },
               onValueChange = { newValue ->
                 if (dragStartValue == -1f) {
                   dragStartValue = precisePosition
                   changeCount = 0
+                  usedFineScrub = false
+                  lastFineTarget = newValue
                   wasPlayingBeforeSeek = (paused == false)
                   if (wasPlayingBeforeSeek) {
                     runCatching { MPVLib.setPropertyBoolean("pause", true) }
                   }
                 }
                 changeCount++
+                lastFineTarget = newValue
                 isSeeking = true
                 resetControlsTimestamp = System.currentTimeMillis()
 
                 val durationFloat = effectiveDuration
                 val threshold = (durationFloat * 0.08f).coerceIn(15f, 400f)
                 // Suppress release-to-cancel when the seek TARGET is the very start of the file
-                // (00:00:00). Small fixed zone, NOT the duration-scaled threshold, so it never
-                // blocks cancel mid-file on long videos.
+                // (00:00:00) OR when the user entered fine-scrubbing mode (small intentional adjustments).
                 val seekingToStart = newValue <= EDGE_EPSILON_SECONDS
-                val close = enableReleaseToCancel && changeCount > 1 && !seekingToStart && abs(newValue - dragStartValue) < threshold
+                val close = enableReleaseToCancel && !usedFineScrub && changeCount > 1 && !seekingToStart && abs(newValue - dragStartValue) < threshold
 
                 if (close) {
                   isCloseToStart = true
@@ -1475,6 +1491,8 @@ fun PlayerControls(
                 if (isCloseToStart) {
                   viewModel.seekTo(dragStartValue.toInt())
                   viewModel.playerUpdate.value = PlayerUpdates.None
+                } else if (usedFineScrub && lastFineTarget >= 0f) {
+                  viewModel.seekToExact(lastFineTarget.toDouble())
                 }
                 if (wasPlayingBeforeSeek) {
                   runCatching { MPVLib.setPropertyBoolean("pause", false) }
@@ -1482,6 +1500,8 @@ fun PlayerControls(
                 isSeeking = false
                 dragStartValue = -1f
                 isCloseToStart = false
+                usedFineScrub = false
+                lastFineTarget = -1f
                 changeCount = 0
                 wasPlayingBeforeSeek = false
                 resetControlsTimestamp = System.currentTimeMillis()

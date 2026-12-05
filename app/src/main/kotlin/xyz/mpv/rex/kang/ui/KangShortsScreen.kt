@@ -14,16 +14,26 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlin.math.log2
 import kotlin.random.Random
+import xyz.mpv.rex.kang.player.FineScrubPopupHud
+import xyz.mpv.rex.kang.player.FineScrubSession
+import xyz.mpv.rex.kang.player.FineScrubSnapshot
 import xyz.mpv.rex.kang.player.ShortsFraming
 import xyz.mpv.rex.kang.recording.FlightRecording
 import xyz.mpv.rex.kang.recording.WatchedVideo
@@ -1090,25 +1100,53 @@ private fun ShortsTimeline(
   onScrub: (Boolean) -> Unit,
 ) {
   var dragValue by remember(folder, duration) { mutableStateOf<Float?>(null) }
+  var fineSnapshot by remember(folder, duration) { mutableStateOf<FineScrubSnapshot?>(null) }
+  val scrubSession = remember(folder, duration) { FineScrubSession() }
+  val density = LocalDensity.current.density
+  val haptic = LocalHapticFeedback.current
   val latestSeek by androidx.compose.runtime.rememberUpdatedState(onSeek)
   val latestScrub by androidx.compose.runtime.rememberUpdatedState(onScrub)
+  val latestPosition by androidx.compose.runtime.rememberUpdatedState(position)
+  val latestDuration by androidx.compose.runtime.rememberUpdatedState(duration)
+  val latestEnabled by androidx.compose.runtime.rememberUpdatedState(enabled)
+
   DisposableEffect(Unit) {
-    onDispose { if (dragValue != null) latestScrub(false) }
+    onDispose {
+      if (dragValue != null) latestScrub(false)
+    }
   }
   LaunchedEffect(dragValue != null, enabled) {
     if (!enabled) return@LaunchedEffect
     var lastPreview: Float? = null
     while (true) {
       val target = dragValue ?: break
+      val fineMode = fineSnapshot?.tier?.isFine == true
       if (target != lastPreview) {
-        latestSeek(target.toDouble(), false)
+        latestSeek(target.toDouble(), fineMode)
         lastPreview = target
       }
-      delay(180)
+      delay(if (fineMode) 140 else 180)
     }
   }
   val end = duration.takeIf { it > 0.0 }?.toFloat() ?: 1f
   val shown = dragValue ?: position.toFloat().coerceIn(0f, end)
+  val isScrubbing = dragValue != null
+  val activeTrackColor = if (fineSnapshot?.tier?.isFine == true) {
+    Color(0xFF64B5F6)
+  } else {
+    MaterialTheme.colorScheme.primary
+  }
+  val trackHeightDp by animateDpAsState(
+    targetValue = if (isScrubbing) 5.dp else 3.5.dp,
+    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+    label = "shortsTrackHeight",
+  )
+  val thumbRadiusDp by animateDpAsState(
+    targetValue = if (isScrubbing) 8.dp else 5.5.dp,
+    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+    label = "shortsThumbRadius",
+  )
+
   Column(
     modifier.fillMaxWidth()
       .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
@@ -1131,25 +1169,121 @@ private fun ShortsTimeline(
       Modifier.fillMaxWidth().padding(top = 2.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Text(timeLabel(shown.toDouble()), color = Color.White, style = MaterialTheme.typography.labelMedium)
-      Text(timeLabel(duration), color = Color.White, style = MaterialTheme.typography.labelMedium)
+      Text(
+        timeLabel(shown.toDouble()),
+        color = Color.White,
+        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+      )
+      Text(
+        timeLabel(duration),
+        color = Color.White,
+        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+      )
     }
-    Slider(
-      value = shown,
-      onValueChange = {
-        if (dragValue == null) onScrub(true)
-        dragValue = it
-      },
-      onValueChangeFinished = {
-        dragValue?.let { onSeek(it.toDouble(), true) }
-        dragValue = null
-        onScrub(false)
-      },
-      enabled = enabled && duration > 0,
-      valueRange = 0f..end,
-      modifier = Modifier.fillMaxWidth(),
-      colors = SliderDefaults.colors(inactiveTrackColor = Color.White.copy(alpha = 0.5f)),
-    )
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(34.dp)
+        .pointerInput(folder, duration) {
+          detectTapGestures(
+            onTap = { offset ->
+              val total = latestDuration.toFloat()
+              if (!latestEnabled || total <= 0f || size.width <= 0) return@detectTapGestures
+              val target = ((offset.x / size.width.toFloat()).coerceIn(0f, 1f) * total)
+              latestSeek(target.toDouble(), true)
+            },
+          )
+        }
+        .pointerInput(folder, duration) {
+          detectDragGestures(
+            onDragStart = { startOffset ->
+              val total = latestDuration.toFloat()
+              if (!latestEnabled || total <= 0f || size.width <= 0) return@detectDragGestures
+              latestScrub(true)
+              val snap = scrubSession.begin(
+                currentPlaybackSeconds = latestPosition.toFloat(),
+                durationSeconds = total,
+                pointerX = startOffset.x,
+                pointerY = startOffset.y,
+                trackWidthPx = size.width.toFloat(),
+                useRelativeSeeking = false,
+              )
+              dragValue = snap.positionSeconds
+              fineSnapshot = snap
+            },
+            onDragEnd = {
+              val finalPos = dragValue
+              scrubSession.finish()
+              dragValue = null
+              fineSnapshot = null
+              if (finalPos != null) latestSeek(finalPos.toDouble(), true)
+              latestScrub(false)
+            },
+            onDragCancel = {
+              val finalPos = dragValue
+              scrubSession.finish()
+              dragValue = null
+              fineSnapshot = null
+              if (finalPos != null) latestSeek(finalPos.toDouble(), true)
+              latestScrub(false)
+            },
+          ) { change, dragAmount ->
+            if (!scrubSession.isActive) return@detectDragGestures
+            change.consume()
+            val (snap, tierChanged) = scrubSession.update(
+              dragDeltaX = dragAmount.x,
+              pointerY = change.position.y,
+              trackWidthPx = size.width.toFloat(),
+              density = density,
+              durationSeconds = latestDuration.toFloat(),
+            )
+            if (tierChanged) {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            dragValue = snap.positionSeconds
+            fineSnapshot = snap
+          }
+        },
+      contentAlignment = Alignment.Center,
+    ) {
+      FineScrubPopupHud(snapshot = fineSnapshot, verticalOffsetDp = 104.dp)
+
+      Canvas(modifier = Modifier.fillMaxWidth().height(28.dp)) {
+        val centerY = size.height / 2f
+        val strokePx = trackHeightDp.toPx()
+        val thumbPx = thumbRadiusDp.toPx()
+        val usableWidth = (size.width - thumbPx * 2f).coerceAtLeast(1f)
+        val fraction = if (duration > 0.0) (shown / end).coerceIn(0f, 1f) else 0f
+        val thumbX = thumbPx + usableWidth * fraction
+
+        drawLine(
+          color = Color.White.copy(alpha = 0.36f),
+          start = Offset(thumbPx, centerY),
+          end = Offset(size.width - thumbPx, centerY),
+          strokeWidth = strokePx,
+          cap = StrokeCap.Round,
+        )
+        drawLine(
+          color = activeTrackColor,
+          start = Offset(thumbPx, centerY),
+          end = Offset(thumbX, centerY),
+          strokeWidth = strokePx,
+          cap = StrokeCap.Round,
+        )
+        if (isScrubbing) {
+          drawCircle(
+            color = activeTrackColor.copy(alpha = 0.28f),
+            radius = thumbPx * 1.6f,
+            center = Offset(thumbX, centerY),
+          )
+        }
+        drawCircle(
+          color = Color.White,
+          radius = thumbPx,
+          center = Offset(thumbX, centerY),
+        )
+      }
+    }
   }
 }
 

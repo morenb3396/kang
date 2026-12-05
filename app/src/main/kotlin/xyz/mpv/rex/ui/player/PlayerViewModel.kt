@@ -1062,6 +1062,10 @@ class PlayerViewModel(
     _playbackManager.seekTo(viewModelScope, position)
   }
 
+  fun seekToExact(positionSeconds: Double) {
+    _playbackManager.seekToExact(viewModelScope, positionSeconds)
+  }
+
   /**
    * Seeks to a discrete stop (chapter or bookmark) exactly, with no keyframe snapping.
    *

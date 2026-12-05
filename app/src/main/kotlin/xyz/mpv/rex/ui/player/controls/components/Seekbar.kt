@@ -57,8 +57,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
+import xyz.mpv.rex.kang.player.FineScrubPopupHud
+import xyz.mpv.rex.kang.player.FineScrubSession
+import xyz.mpv.rex.kang.player.FineScrubSnapshot
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Size
@@ -171,11 +176,13 @@ fun SeekbarWithTimers(
   speed: () -> Float = { 1f },
   /** Divide the remaining clock by [speed] (issue #472). Off keeps the raw media time. */
   speedAdjustedRemaining: Boolean = false,
+  onFineScrubStateChange: (FineScrubSnapshot?) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val clickEvent = LocalPlayerButtonsClickEvent.current
   var isUserInteracting by remember { mutableStateOf(false) }
   var userPosition by remember { mutableFloatStateOf(position()) }
+  var fineScrubSnapshot by remember { mutableStateOf<FineScrubSnapshot?>(null) }
 
   // Animated position for smooth transitions
   val animatedPosition = remember { Animatable(position()) }
@@ -330,8 +337,17 @@ fun SeekbarWithTimers(
         scope.launch { animatedPosition.snapTo(userPosition) }
         lastInteractionTime = System.currentTimeMillis()
         isUserInteracting = false
+        fineScrubSnapshot = null
+        onFineScrubStateChange(null)
         onValueChangeFinished()
       }
+
+      val handleFineScrub: (FineScrubSnapshot?) -> Unit = { snap ->
+        fineScrubSnapshot = snap
+        onFineScrubStateChange(snap)
+      }
+
+      FineScrubPopupHud(snapshot = fineScrubSnapshot, verticalOffsetDp = 100.dp)
 
       when (seekbarStyle) {
         SeekbarStyle.Standard -> {
@@ -344,6 +360,7 @@ fun SeekbarWithTimers(
             isCancelActive = isCancelActive,
             onSeek = handleSeek,
             onSeekFinished = handleSeekFinished,
+            onFineScrubStateChange = handleFineScrub,
           )
         }
         SeekbarStyle.Wavy -> {
@@ -360,6 +377,7 @@ fun SeekbarWithTimers(
             isCancelActive = isCancelActive,
             onSeek = handleSeek,
             onSeekFinished = handleSeekFinished,
+            onFineScrubStateChange = handleFineScrub,
           )
         }
         SeekbarStyle.Circular -> {
@@ -376,6 +394,7 @@ fun SeekbarWithTimers(
             isCancelActive = isCancelActive,
             onSeek = handleSeek,
             onSeekFinished = handleSeekFinished,
+            onFineScrubStateChange = handleFineScrub,
           )
         }
         SeekbarStyle.Simple -> {
@@ -392,6 +411,7 @@ fun SeekbarWithTimers(
             isCancelActive = isCancelActive,
             onSeek = handleSeek,
             onSeekFinished = handleSeekFinished,
+            onFineScrubStateChange = handleFineScrub,
           )
         }
         SeekbarStyle.Thick -> {
@@ -405,6 +425,7 @@ fun SeekbarWithTimers(
             isCancelActive = isCancelActive,
             onSeek = handleSeek,
             onSeekFinished = handleSeekFinished,
+            onFineScrubStateChange = handleFineScrub,
             loopStart = loopStart,
             loopEnd = loopEnd,
           )
@@ -450,6 +471,7 @@ private fun SquigglySeekbar(
   isCancelActive: Boolean = false,
   onSeek: (Float) -> Unit,
   onSeekFinished: () -> Unit,
+  onFineScrubStateChange: (FineScrubSnapshot?) -> Unit = {},
   loopStart: Float? = null,
   loopEnd: Float? = null,
   bookmarks: ImmutableList<Segment> = persistentListOf(),
@@ -537,6 +559,12 @@ private fun SquigglySeekbar(
 
   val currentPosition by rememberUpdatedState(position)
   val currentDuration by rememberUpdatedState(duration)
+  val currentUseRelative by rememberUpdatedState(useRelativeSeeking)
+  val currentOnSeek by rememberUpdatedState(onSeek)
+  val currentOnSeekFinished by rememberUpdatedState(onSeekFinished)
+  val currentOnFineScrub by rememberUpdatedState(onFineScrubStateChange)
+  val haptic = LocalHapticFeedback.current
+  val scrubSession = remember { FineScrubSession() }
 
   Canvas(
     modifier =
@@ -560,42 +588,54 @@ private fun SquigglySeekbar(
                   duration = currentDuration,
                   density = density,
                 )
-                onSeek(newPosition.coerceIn(0f, currentDuration))
-                onSeekFinished()
+                currentOnSeek(newPosition.coerceIn(0f, currentDuration))
+                currentOnSeekFinished()
             }
           )
         }
         .pointerInput(Unit) {
-          var accumulatedDragPx = 0f
-
           detectDragGestures(
-            onDragStart = { 
+            onDragStart = { startOffset ->
                 isDragged = true
-                dragStartValue = currentPosition()
-                accumulatedDragPx = 0f
+                val startPos = currentPosition()
+                dragStartValue = startPos
+                val snap = scrubSession.begin(
+                  currentPlaybackSeconds = startPos,
+                  durationSeconds = currentDuration,
+                  pointerX = startOffset.x,
+                  pointerY = startOffset.y,
+                  trackWidthPx = size.width.toFloat(),
+                  useRelativeSeeking = currentUseRelative,
+                )
+                currentOnFineScrub(snap)
+                currentOnSeek(snap.positionSeconds)
             },
-            onDragEnd = { 
+            onDragEnd = {
                 isDragged = false
-                onSeekFinished() 
+                scrubSession.finish()
+                currentOnFineScrub(null)
+                currentOnSeekFinished()
             },
-            onDragCancel = { 
+            onDragCancel = {
                 isDragged = false
-                onSeekFinished() 
+                scrubSession.finish()
+                currentOnFineScrub(null)
+                currentOnSeekFinished()
             },
           ) { change, dragAmount ->
             change.consume()
-            if (useRelativeSeeking) {
-              // Relative seeking: calculate position relative to drag start
-              accumulatedDragPx += dragAmount.x
-              if (currentDuration > 0f) {
-                val newPosition = dragStartValue + (accumulatedDragPx / size.width) * currentDuration
-                onSeek(newPosition.coerceIn(0f, currentDuration))
-              }
-            } else {
-              // Absolute seeking: use current finger position
-              val newPosition = (change.position.x / size.width) * currentDuration
-              onSeek(newPosition.coerceIn(0f, currentDuration))
+            val (snap, tierChanged) = scrubSession.update(
+              dragDeltaX = dragAmount.x,
+              pointerY = change.position.y,
+              trackWidthPx = size.width.toFloat(),
+              density = density,
+              durationSeconds = currentDuration,
+            )
+            if (tierChanged) {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
+            currentOnFineScrub(snap)
+            currentOnSeek(snap.positionSeconds)
           }
         },
   ) {
@@ -888,6 +928,7 @@ fun StandardSeekbar(
     seekbarStyle: SeekbarStyle = SeekbarStyle.Standard,
     onSeek: (Float) -> Unit,
     onSeekFinished: () -> Unit,
+    onFineScrubStateChange: (FineScrubSnapshot?) -> Unit = {},
     loopStart: Float? = null,
     loopEnd: Float? = null,
     isCancelActive: Boolean = false,
@@ -913,7 +954,12 @@ fun StandardSeekbar(
 
     val currentPosition by rememberUpdatedState(position)
     val currentDuration by rememberUpdatedState(duration)
+    val currentUseRelative by rememberUpdatedState(useRelativeSeeking)
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentOnSeekFinished by rememberUpdatedState(onSeekFinished)
+    val currentOnFineScrub by rememberUpdatedState(onFineScrubStateChange)
     val density = androidx.compose.ui.platform.LocalDensity.current.density
+    val haptic = LocalHapticFeedback.current
     val currentBookmarks by rememberUpdatedState(bookmarks)
 
     val thumbScale by animateFloatAsState(
@@ -923,9 +969,9 @@ fun StandardSeekbar(
 
     var isDragging by remember { mutableStateOf(false) }
     var dragStartValue by remember { mutableFloatStateOf(0f) }
-    var accumulatedDragPx by remember { mutableFloatStateOf(0f) }
     var userPosition by remember { mutableFloatStateOf(position()) }
     var isUserInteracting by remember { mutableStateOf(false) }
+    val scrubSession = remember { FineScrubSession() }
 
     // Update userPosition when not interacting
     if (!isUserInteracting) {
@@ -947,45 +993,59 @@ fun StandardSeekbar(
                             duration = currentDuration,
                             density = density,
                         )
-                        onSeek(newPosition.coerceIn(0f, currentDuration))
-                        onSeekFinished()
+                        currentOnSeek(newPosition.coerceIn(0f, currentDuration))
+                        currentOnSeekFinished()
                     }
                 )
             }
             .pointerInput(Unit) {
                 detectDragGestures(
-                    onDragStart = {
+                    onDragStart = { startOffset ->
                         isDragging = true
                         isUserInteracting = true
-                        dragStartValue = currentPosition()
-                        accumulatedDragPx = 0f
+                        val startPos = currentPosition()
+                        dragStartValue = startPos
+                        val snap = scrubSession.begin(
+                            currentPlaybackSeconds = startPos,
+                            durationSeconds = currentDuration,
+                            pointerX = startOffset.x,
+                            pointerY = startOffset.y,
+                            trackWidthPx = size.width.toFloat(),
+                            useRelativeSeeking = currentUseRelative,
+                        )
+                        userPosition = snap.positionSeconds
+                        currentOnFineScrub(snap)
+                        currentOnSeek(userPosition)
                     },
                     onDragEnd = {
                         isDragging = false
                         isUserInteracting = false
-                        onSeekFinished()
+                        scrubSession.finish()
+                        currentOnFineScrub(null)
+                        currentOnSeekFinished()
                     },
                     onDragCancel = {
                         isDragging = false
                         isUserInteracting = false
-                        onSeekFinished()
+                        scrubSession.finish()
+                        currentOnFineScrub(null)
+                        currentOnSeekFinished()
                     },
                 ) { change, dragAmount ->
                     change.consume()
-                    val newPosition = if (useRelativeSeeking) {
-                        // Relative seeking: calculate position relative to drag start
-                        accumulatedDragPx += dragAmount.x
-                        if (currentDuration > 0f) {
-                            dragStartValue + (accumulatedDragPx / size.width) * currentDuration
-                        } else {
-                            currentPosition()
-                        }
-                    } else {
-                        // Absolute seeking: use current finger position
-                        (change.position.x / size.width) * currentDuration
+                    val (snap, tierChanged) = scrubSession.update(
+                        dragDeltaX = dragAmount.x,
+                        pointerY = change.position.y,
+                        trackWidthPx = size.width.toFloat(),
+                        density = density,
+                        durationSeconds = currentDuration,
+                    )
+                    if (tierChanged) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
-                    userPosition = newPosition.coerceIn(0f, currentDuration)
-                    onSeek(userPosition)
+                    userPosition = snap.positionSeconds
+                    currentOnFineScrub(snap)
+                    currentOnSeek(userPosition)
                 }
             }
     ) {

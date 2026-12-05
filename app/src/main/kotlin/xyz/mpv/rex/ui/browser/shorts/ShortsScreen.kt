@@ -739,6 +739,10 @@ private fun ShortPageItem(
     
     var isSeeking by remember { mutableStateOf(false) }
     var seekProgress by remember { mutableFloatStateOf(0f) }
+    var seekTier by remember { mutableStateOf(xyz.mpv.rex.kang.player.FineScrubTier.Normal) }
+    val fineScrubSession = remember { xyz.mpv.rex.kang.player.FineScrubSession() }
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     
     var playPauseTrigger by remember { mutableStateOf(0L) }
     
@@ -848,34 +852,72 @@ private fun ShortPageItem(
                     }
                 }
             }
-            // 3. Center drag seeking
+            // 3. Center drag seeking (with upward fine-scrubbing support)
             .pointerInput(Unit) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset ->
                         val screenWidth = size.width.toFloat()
                         val isCenter = offset.x in (screenWidth * 0.35f)..(screenWidth * 0.65f)
                         if (isSettled && isPlaying && isCenter) {
+                            val totalSec = (MPVLib.getPropertyDouble("duration") ?: 0.0).toFloat()
                             isSeeking = true
                             seekProgress = progress
+                            if (totalSec > 0f) {
+                                val snap = fineScrubSession.begin(
+                                    currentPlaybackSeconds = progress * totalSec,
+                                    durationSeconds = totalSec,
+                                    pointerX = offset.x,
+                                    pointerY = offset.y,
+                                    trackWidthPx = screenWidth,
+                                    useRelativeSeeking = true,
+                                )
+                                seekTier = snap.tier
+                            }
                         }
                     },
                     onDragEnd = {
                         if (isSeeking) {
-                            val duration = MPVLib.getPropertyInt("duration") ?: 0
-                            if (duration > 0) {
-                                val newPos = (seekProgress * duration).toInt()
-                                MPVLib.setPropertyInt("time-pos", newPos)
+                            val totalSec = (MPVLib.getPropertyDouble("duration") ?: 0.0).toFloat()
+                            val finalSnap = fineScrubSession.finish()
+                            if (totalSec > 0f) {
+                                val targetSec = (seekProgress * totalSec).toDouble()
+                                if (finalSnap.everEnteredFine) {
+                                    MPVLib.command("seek", targetSec.toString(), "absolute+exact")
+                                } else {
+                                    MPVLib.setPropertyInt("time-pos", targetSec.toInt())
+                                }
                                 progress = seekProgress
                             }
+                            seekTier = xyz.mpv.rex.kang.player.FineScrubTier.Normal
                             isSeeking = false
                         }
                     },
-                    onDragCancel = { isSeeking = false },
+                    onDragCancel = {
+                        fineScrubSession.finish()
+                        seekTier = xyz.mpv.rex.kang.player.FineScrubTier.Normal
+                        isSeeking = false
+                    },
                     onDrag = { change, dragAmount ->
                         if (isSeeking) {
                             val screenWidth = size.width.toFloat()
-                            val delta = dragAmount.x / screenWidth
-                            seekProgress = (seekProgress + delta).coerceIn(0f, 1f)
+                            val totalSec = (MPVLib.getPropertyDouble("duration") ?: 0.0).toFloat()
+                            if (fineScrubSession.isActive && totalSec > 0f) {
+                                val (snap, tierChanged) = fineScrubSession.update(
+                                    dragDeltaX = dragAmount.x,
+                                    pointerY = change.position.y,
+                                    trackWidthPx = screenWidth,
+                                    density = density,
+                                    durationSeconds = totalSec,
+                                )
+                                if (tierChanged) {
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                }
+                                seekTier = snap.tier
+                                seekProgress = (snap.positionSeconds / totalSec).coerceIn(0f, 1f)
+                            } else {
+                                val delta = dragAmount.x / screenWidth
+                                seekProgress = (seekProgress + delta).coerceIn(0f, 1f)
+                            }
                             change.consume()
                         }
                     }
@@ -1029,12 +1071,23 @@ private fun ShortPageItem(
             ) {
                 val duration = MPVLib.getPropertyInt("duration") ?: 0
                 val currentSeekTime = (seekProgress * duration).toInt()
-                Text(
-                    text = xyz.mpv.rex.utils.media.MediaFormatter.formatDuration(currentSeekTime.toLong() * 1000),
-                    color = Color.White,
-                    fontSize = 48.sp,
-                    style = textWithStroke
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = xyz.mpv.rex.utils.media.MediaFormatter.formatDuration(currentSeekTime.toLong() * 1000),
+                        color = Color.White,
+                        fontSize = 48.sp,
+                        style = textWithStroke
+                    )
+                    Text(
+                        text = if (seekTier.isFine) "${seekTier.label} · ${seekTier.shortTag}" else seekTier.label,
+                        color = if (seekTier.isFine) Color(0xFFFFCA28) else Color.White.copy(alpha = 0.85f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
 

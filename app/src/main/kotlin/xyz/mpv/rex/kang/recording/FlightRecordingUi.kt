@@ -637,7 +637,7 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
                   maxLines = 1,
                 )
                 Text(
-                  if (keepHistory) "点击记录本次观影" else "请先开启观看历史",
+                  if (keepHistory) "点击记录本次时长" else "请先开启观看历史",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   maxLines = 1,
