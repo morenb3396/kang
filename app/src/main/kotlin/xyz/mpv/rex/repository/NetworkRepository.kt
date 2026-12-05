@@ -334,6 +334,32 @@ class NetworkRepository(
     }
   }
 
+  /** Writes (creates or overwrites) a small sync/config file on the remote share. */
+  suspend fun writeFile(connection: NetworkConnection, path: String, bytes: ByteArray): Result<Unit> = runCatching {
+    val existing = activeClients[connection.id]
+    if (existing == null || !existing.isConnected()) {
+      openReconnectMutex.withLock {
+        val current = activeClients[connection.id]
+        if (current == null || !current.isConnected()) {
+          connect(connection).getOrThrow()
+        }
+      }
+    }
+    val clientUsed = activeClients[connection.id] ?: error("服务器连接不可用")
+    try {
+      clientUsed.writeFile(path, bytes).getOrThrow()
+    } catch (e: Exception) {
+      if (e is kotlinx.coroutines.CancellationException) throw e
+      openReconnectMutex.withLock {
+        if (activeClients[connection.id] === clientUsed) {
+          connect(connection).getOrThrow()
+        }
+      }
+      activeClients[connection.id]?.writeFile(path, bytes)?.getOrThrow()
+        ?: error("服务器连接不可用")
+    }
+  }
+
   /**
    * Check if a connection is active
    */

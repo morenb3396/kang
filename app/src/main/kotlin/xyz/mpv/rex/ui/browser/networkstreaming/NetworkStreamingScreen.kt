@@ -22,9 +22,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.rounded.SignalWifiStatusbarConnectedNoInternet4
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,10 +86,14 @@ import xyz.mpv.rex.preferences.PrivacyPreferences
 import xyz.mpv.rex.ui.browser.recentlyplayed.toVideo
 import xyz.mpv.rex.kang.recording.FlightHomeActions
 import xyz.mpv.rex.kang.recording.FlightRecordsRoute
+import xyz.mpv.rex.kang.server.KangPinnedFoldersStore
+import xyz.mpv.rex.kang.ui.KangGlobalSearchRoute
 import xyz.mpv.rex.kang.ui.KangHomeImageCarousel
-import xyz.mpv.rex.kang.ui.KangImageHistoryRoute
+import xyz.mpv.rex.kang.ui.openImageDeck
 import xyz.mpv.rex.kang.ui.openRecentMedia
 import xyz.mpv.rex.kang.ui.rememberHomeBannerState
+import xyz.mpv.rex.preferences.preference.PreferenceStore
+import xyz.mpv.rex.ui.theme.kangGlass
 import org.koin.compose.koinInject
 import xyz.mpv.rex.ui.utils.LocalBackStack
 import xyz.mpv.rex.ui.utils.navigateBack
@@ -101,6 +112,13 @@ object NetworkStreamingScreen : Screen {
       viewModel(factory = NetworkStreamingViewModel.factory(context.applicationContext as android.app.Application))
 
     val connections by viewModel.connections.collectAsState()
+    val connectionMap = remember(connections) { connections.associateBy { it.id } }
+    val preferenceStore = koinInject<PreferenceStore>()
+    val pinnedFolders by remember(preferenceStore) { KangPinnedFoldersStore.observe(preferenceStore) }
+      .collectAsState(initial = emptyList())
+    val visiblePinnedFolders = remember(pinnedFolders, connectionMap) {
+      pinnedFolders.filter { it.serverId in connectionMap }
+    }
     val historyDao = koinInject<MpvExDatabase>().recentlyPlayedDao()
     val keepHistory by koinInject<PrivacyPreferences>().keepHistory.collectAsState()
     val recent by remember(historyDao) { historyDao.observeRecentlyPlayed(3) }.collectAsState(initial = emptyList())
@@ -172,6 +190,20 @@ object NetworkStreamingScreen : Screen {
               IconButton(
                 onClick = {
                   haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  backstack.add(KangGlobalSearchRoute)
+                },
+                modifier = Modifier.padding(horizontal = 2.dp),
+              ) {
+                Icon(
+                  Icons.Filled.Search,
+                  contentDescription = "全局搜索",
+                  modifier = Modifier.size(24.dp),
+                  tint = MaterialTheme.colorScheme.secondary,
+                )
+              }
+              IconButton(
+                onClick = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                   if (backstack.lastOrNull() == MainScreen) MainScreen.requestSettings()
                   else backstack.add(xyz.mpv.rex.kang.ui.KangSettingsRoute)
                 },
@@ -204,11 +236,110 @@ object NetworkStreamingScreen : Screen {
             KangHomeImageCarousel(
               state = bannerState,
               connections = connections,
-              onOpenImage = { serverId, path -> backstack.add(KangImageHistoryRoute(serverId, path)) },
+              onOpenDeck = { items, initialIndex -> backstack.openImageDeck(items, initialIndex) },
             )
           }
           item(key = "flight_actions") {
             FlightHomeActions { backstack.add(FlightRecordsRoute) }
+          }
+          if (visiblePinnedFolders.isNotEmpty()) {
+            item(key = "pinned_folders_section") {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(top = 6.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    Icons.Filled.PushPin,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp),
+                  )
+                  Text(
+                    "快捷目录",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  visiblePinnedFolders.forEach { folder ->
+                    val server = connectionMap[folder.serverId] ?: return@forEach
+                    Box(
+                      modifier = Modifier
+                        .widthIn(min = 136.dp, max = 210.dp)
+                        .kangGlass(RoundedCornerShape(20.dp))
+                        .clickable {
+                          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          backstack.add(NetworkBrowserScreen(server.id, server.name, folder.path))
+                        }
+                        .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                    ) {
+                      Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      ) {
+                        Box(
+                          modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)),
+                          contentAlignment = Alignment.Center,
+                        ) {
+                          Icon(
+                            Icons.Filled.Folder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp),
+                          )
+                        }
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                          Text(
+                            text = folder.displayName,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                          )
+                          Text(
+                            text = server.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                          )
+                        }
+                        IconButton(
+                          onClick = { KangPinnedFoldersStore.remove(preferenceStore, folder.serverId, folder.path) },
+                          modifier = Modifier.size(26.dp),
+                        ) {
+                          Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "取消置顶",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.size(14.dp),
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
           if (keepHistory && recent.isNotEmpty()) {
             item(key = "recent_header") {

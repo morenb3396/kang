@@ -11,6 +11,7 @@ local.properties
 .android-sdk/
 .kotlin/
 app/release
+release-latest/
 MERGE_RULES.md
 KeyStore.jks
 install_debug.sh

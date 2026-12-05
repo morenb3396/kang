@@ -1,10 +1,14 @@
 package xyz.mpv.rex.kang.ui
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -20,7 +24,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -60,6 +64,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,15 +79,21 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 import xyz.mpv.rex.domain.network.NetworkConnection
@@ -91,6 +102,7 @@ import xyz.mpv.rex.domain.recentlyplayed.repository.RecentlyPlayedRepository
 import xyz.mpv.rex.kang.catalog.MediaKinds
 import xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader
 import xyz.mpv.rex.kang.catalog.filterDuplicateThumbnails
+import xyz.mpv.rex.kang.catalog.friendlySmbImageError
 import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
 import xyz.mpv.rex.kang.catalog.naturalPathComparator
 import xyz.mpv.rex.kang.catalog.shortsFavorites
@@ -101,6 +113,9 @@ import xyz.mpv.rex.kang.recording.WatchedVideo
 import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.repository.NetworkRepository
+import kotlin.math.abs
+import kotlin.math.absoluteValue
+import kotlin.math.exp
 
 enum class KangGalleryMode {
   GRID,
@@ -118,11 +133,88 @@ fun KangImageGallery(
   directoryImages: List<String>? = null,
   initialImage: String? = null,
   initialMode: KangGalleryMode? = null,
+  useDialog: Boolean = true,
+  preserveOrder: Boolean = false,
+  itemConnections: Map<String, NetworkConnection>? = null,
+  onPageSelected: ((Int) -> Unit)? = null,
+) {
+  val scope = rememberCoroutineScope()
+  val appearProgress = remember { Animatable(0f) }
+  var dismissing by remember { mutableStateOf(false) }
+  val latestOnDismiss by rememberUpdatedState(onDismiss)
+
+  LaunchedEffect(Unit) {
+    appearProgress.animateTo(
+      targetValue = 1f,
+      animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+    )
+  }
+
+  val requestDismiss: () -> Unit = {
+    if (!dismissing) {
+      dismissing = true
+      scope.launch {
+        appearProgress.animateTo(
+          targetValue = 0f,
+          animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        )
+        latestOnDismiss()
+      }
+    }
+  }
+
+  val content: @Composable () -> Unit = {
+    KangImageGalleryContent(
+      connection = connection,
+      rootPath = rootPath,
+      repository = repository,
+      onDismiss = requestDismiss,
+      appearProgress = appearProgress.value,
+      directoryImages = directoryImages,
+      initialImage = initialImage,
+      initialMode = initialMode,
+      preserveOrder = preserveOrder,
+      itemConnections = itemConnections,
+      onPageSelected = onPageSelected,
+      showFlightOverlay = useDialog,
+    )
+  }
+
+  if (useDialog) {
+    Dialog(
+      onDismissRequest = requestDismiss,
+      properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+      content()
+    }
+  } else {
+    BackHandler(enabled = !dismissing, onBack = requestDismiss)
+    content()
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun KangImageGalleryContent(
+  connection: NetworkConnection,
+  rootPath: String,
+  repository: NetworkRepository,
+  onDismiss: () -> Unit,
+  appearProgress: Float,
+  directoryImages: List<String>?,
+  initialImage: String?,
+  initialMode: KangGalleryMode?,
+  preserveOrder: Boolean,
+  itemConnections: Map<String, NetworkConnection>?,
+  onPageSelected: ((Int) -> Unit)?,
+  showFlightOverlay: Boolean,
 ) {
   val history = koinInject<RecentlyPlayedRepository>()
   val flightRecording = koinInject<FlightRecording>()
   val prefs = koinInject<PreferenceStore>()
   val haptic = LocalHapticFeedback.current
+  val density = LocalDensity.current
+  val scope = rememberCoroutineScope()
   val favoritesPref = remember(prefs) { prefs.shortsFavorites() }
   val favorites by favoritesPref.collectAsState()
 
@@ -131,8 +223,11 @@ fun KangImageGallery(
     onDispose { flightRecording.reportPlayback(galleryFlightOwner, null) }
   }
 
-  val normalizedDirectoryImages = remember(directoryImages) {
-    directoryImages?.let { filterDuplicateThumbnails(it).sortedWith(naturalPathComparator) }
+  val normalizedDirectoryImages = remember(directoryImages, preserveOrder) {
+    directoryImages?.let { list ->
+      if (preserveOrder) list.distinct()
+      else filterDuplicateThumbnails(list).sortedWith(naturalPathComparator)
+    }
   }
   var scannedPaths by remember(connection.id, rootPath) { mutableStateOf<List<String>?>(null) }
   var loadFailed by remember(connection.id, rootPath) { mutableStateOf(false) }
@@ -149,8 +244,13 @@ fun KangImageGallery(
       normalizedDirectoryImages?.indexOf(initialImage)?.takeIf { it >= 0 } ?: 0,
     )
   }
-  var mangaHudVisible by remember(mode) { mutableStateOf(true) }
+  var hudVisible by remember(mode) { mutableStateOf(true) }
   var mangaZoomed by remember(mode) { mutableStateOf(false) }
+  var resetZoomNonce by remember { mutableIntStateOf(0) }
+
+  // Interactive vertical swipe-down-to-dismiss state for SINGLE mode.
+  val dismissDragY = remember { Animatable(0f) }
+  val dismissThresholdPx = with(density) { 120.dp.toPx() }
 
   LaunchedEffect(connection.id, rootPath) {
     if (directoryImages == null) {
@@ -171,15 +271,35 @@ fun KangImageGallery(
     }
   }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-  ) {
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-      var activePath by remember { mutableStateOf<String?>(null) }
-      var framing by remember { mutableStateOf(ShortsFraming()) }
-      var transforming by remember { mutableStateOf(false) }
+  val dragProgress = (dismissDragY.value / (dismissThresholdPx * 2.8f)).coerceIn(0f, 1f)
+  val backdropAlpha = (appearProgress * (1f - dragProgress * 0.68f)).coerceIn(0f, 1f)
+  val enterScale = 0.91f + (appearProgress * 0.09f)
+  val dragScale = 1f - (dragProgress * 0.20f)
+  val combinedScale = enterScale * dragScale
 
+  Box(
+    Modifier
+      .fillMaxSize()
+      .background(Color.Black.copy(alpha = backdropAlpha)),
+  ) {
+    var activePath by remember { mutableStateOf<String?>(null) }
+    var framing by remember { mutableStateOf(ShortsFraming()) }
+    var transforming by remember { mutableStateOf(false) }
+
+    val resolveConnection: (String) -> NetworkConnection = { path ->
+      itemConnections?.get(path) ?: connection
+    }
+
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .graphicsLayer {
+          scaleX = combinedScale
+          scaleY = combinedScale
+          translationY = dismissDragY.value
+          alpha = appearProgress
+        },
+    ) {
       if (loadFailed) {
         Text("无法读取图片目录", Modifier.align(Alignment.Center), color = Color.White)
       } else if (files == null) {
@@ -199,7 +319,7 @@ fun KangImageGallery(
             ) {
               itemsIndexed(files, key = { _, path -> path }) { index, path ->
                 RemoteImage(
-                  connection,
+                  resolveConnection(path),
                   path,
                   repository,
                   512,
@@ -221,59 +341,104 @@ fun KangImageGallery(
               initialPage = currentPageIndex.coerceIn(files.indices),
               pageCount = { files.size },
             )
-            LaunchedEffect(pager.settledPage, files) {
-              framing = ShortsFraming()
-              currentPageIndex = pager.settledPage.coerceIn(files.indices)
-              activePath = files.getOrNull(currentPageIndex)
+            LaunchedEffect(pager.currentPage, files) {
+              val idx = pager.currentPage.coerceIn(files.indices)
+              if (currentPageIndex != idx) {
+                framing = ShortsFraming()
+              }
+              currentPageIndex = idx
+              activePath = files.getOrNull(idx)
+              onPageSelected?.invoke(idx)
             }
             HorizontalPager(
               state = pager,
-              userScrollEnabled = files.size > 1 && !framing.isZoomed && !transforming,
+              userScrollEnabled = files.size > 1 && !framing.isZoomed && !transforming && dismissDragY.value == 0f,
               beyondViewportPageCount = 1,
               modifier = Modifier.fillMaxSize(),
             ) { page ->
               val pagePath = files[page]
-              val isCurrent = page == pager.settledPage
-              ZoomableRemoteImage(
-                connection = connection,
-                path = pagePath,
-                repository = repository,
-                viewing = isCurrent,
-                framing = if (isCurrent) framing else ShortsFraming(),
-                onTransform = { transform -> if (isCurrent) framing = transform(framing) },
-                onTransforming = { if (isCurrent) transforming = it },
-                onDisplayed = if (isCurrent) {
-                  {
-                    val uri = SmbMediaReference(connection.id, pagePath).toUri().toString()
-                    val name = pagePath.substringAfterLast('/')
-                    flightRecording.reportPlayback(galleryFlightOwner, WatchedVideo(uri, name))
-                    history.addRecentlyPlayed(
-                      filePath = uri,
-                      fileName = name,
-                      launchSource = "smb_image",
-                    )
-                  }
-                } else null,
-              )
+              val pageConn = resolveConnection(pagePath)
+              val isCurrent = page == pager.currentPage
+              val pageOffset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue
+              val pageDepthScale = 1f - (pageOffset.coerceIn(0f, 1f) * 0.06f)
+              val pageDepthAlpha = 1f - (pageOffset.coerceIn(0f, 1f) * 0.22f)
+
+              Box(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .graphicsLayer {
+                    scaleX = pageDepthScale
+                    scaleY = pageDepthScale
+                    alpha = pageDepthAlpha
+                  },
+              ) {
+                ZoomableRemoteImage(
+                  connection = pageConn,
+                  path = pagePath,
+                  repository = repository,
+                  viewing = isCurrent,
+                  resetNonce = if (isCurrent) resetZoomNonce else 0,
+                  onFramingChanged = { next -> if (isCurrent) framing = next },
+                  onTransforming = { active -> if (isCurrent) transforming = active },
+                  onSingleTap = { if (isCurrent) hudVisible = !hudVisible },
+                  onVerticalDismissDrag = { deltaY ->
+                    if (isCurrent) {
+                      scope.launch {
+                        dismissDragY.snapTo((dismissDragY.value + deltaY).coerceAtLeast(0f))
+                      }
+                    }
+                  },
+                  onVerticalDismissEnd = {
+                    if (isCurrent) {
+                      if (dismissDragY.value >= dismissThresholdPx) {
+                        onDismiss()
+                      } else {
+                        scope.launch {
+                          dismissDragY.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                          )
+                        }
+                      }
+                    }
+                  },
+                  onDisplayed = if (isCurrent) {
+                    {
+                      val uri = SmbMediaReference(pageConn.id, pagePath).toUri().toString()
+                      val name = pagePath.substringAfterLast('/')
+                      flightRecording.reportPlayback(galleryFlightOwner, WatchedVideo(uri, name))
+                      history.addRecentlyPlayed(
+                        filePath = uri,
+                        fileName = name,
+                        launchSource = "smb_image",
+                      )
+                    }
+                  } else null,
+                )
+              }
             }
           }
 
           KangGalleryMode.MANGA -> {
             KangMangaReader(
               connection = connection,
+              rootPath = rootPath,
               files = files,
               initialPage = currentPageIndex,
               repository = repository,
-              hudVisible = mangaHudVisible,
+              hudVisible = hudVisible,
               zoomed = mangaZoomed,
+              resetZoomNonce = resetZoomNonce,
               onZoomChange = { mangaZoomed = it },
-              onToggleHud = { mangaHudVisible = !mangaHudVisible },
+              onToggleHud = { hudVisible = !hudVisible },
               onPageChanged = { idx, path ->
                 currentPageIndex = idx
                 activePath = path
+                onPageSelected?.invoke(idx)
               },
               onPageSettled = { _, path ->
-                val uri = SmbMediaReference(connection.id, path).toUri().toString()
+                val conn = resolveConnection(path)
+                val uri = SmbMediaReference(conn.id, path).toUri().toString()
                 val name = path.substringAfterLast('/')
                 flightRecording.reportPlayback(galleryFlightOwner, WatchedVideo(uri, name))
                 history.addRecentlyPlayed(
@@ -286,151 +451,182 @@ fun KangImageGallery(
           }
         }
       }
+    }
 
-      val showTopBar = mode != KangGalleryMode.MANGA || mangaHudVisible
-      val canSwitchModes = (files?.size ?: 0) > 1
-      val isZoomedNow = (mode == KangGalleryMode.SINGLE && framing.isZoomed) ||
-        (mode == KangGalleryMode.MANGA && mangaZoomed)
+    val showChrome = hudVisible && dismissDragY.value < 8f && appearProgress > 0.3f
+    val canSwitchModes = (files?.size ?: 0) > 1 && itemConnections == null
+    val isZoomedNow = (mode == KangGalleryMode.SINGLE && framing.isZoomed) ||
+      (mode == KangGalleryMode.MANGA && mangaZoomed)
 
-      AnimatedVisibility(
-        visible = showTopBar,
-        enter = fadeIn() + slideInVertically { -it / 2 },
-        exit = fadeOut() + slideOutVertically { -it / 2 },
-        modifier = Modifier
-          .align(Alignment.TopCenter)
-          .fillMaxWidth()
-          .safeDrawingPadding()
-          .padding(horizontal = 12.dp, vertical = 10.dp),
+    AnimatedVisibility(
+      visible = showChrome,
+      enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 2 },
+      exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { -it / 2 },
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .fillMaxWidth()
+        .safeDrawingPadding()
+        .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          val headerText = when {
-            activePath != null -> activePath!!.substringAfterLast('/')
-            files != null && files.isNotEmpty() -> {
-              val folderLabel = rootPath.trimEnd('/').substringAfterLast('/').ifBlank { "图片" }
-              "$folderLabel · ${files.size} 张"
-            }
-            else -> null
+        val headerText = when {
+          activePath != null -> activePath!!.substringAfterLast('/')
+          files != null && files.isNotEmpty() -> {
+            val folderLabel = rootPath.trimEnd('/').substringAfterLast('/').ifBlank { "图片" }
+            "$folderLabel · ${files.size} 张"
           }
-          if (headerText != null) {
-            Box(
-              modifier = Modifier
-                .weight(1f)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.50f))
-                .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                .padding(horizontal = 13.dp, vertical = 8.dp),
-            ) {
-              Text(
-                text = headerText,
-                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          } else {
-            Box(Modifier.weight(1f))
-          }
-
-          AnimatedVisibility(visible = isZoomedNow, enter = fadeIn(), exit = fadeOut()) {
-            Surface(
-              onClick = {
-                framing = ShortsFraming()
-                mangaZoomed = false
-              },
-              shape = CircleShape,
-              color = Color.Black.copy(alpha = 0.56f),
-              contentColor = Color.White,
-            ) {
-              Text(
-                "还原",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
-              )
-            }
-          }
-
-          if (canSwitchModes) {
-            when (mode) {
-              KangGalleryMode.GRID, KangGalleryMode.SINGLE -> {
-                GalleryGlassPillButton(
-                  icon = Icons.AutoMirrored.Filled.MenuBook,
-                  label = "漫画",
-                  onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    framing = ShortsFraming()
-                    mangaZoomed = false
-                    mangaHudVisible = true
-                    mode = KangGalleryMode.MANGA
-                  },
-                )
-              }
-
-              KangGalleryMode.MANGA -> {
-                GalleryGlassPillButton(
-                  icon = Icons.Default.Photo,
-                  label = "单页",
-                  onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    mangaZoomed = false
-                    mode = KangGalleryMode.SINGLE
-                  },
-                )
-                GalleryGlassCircleButton(
-                  icon = Icons.Default.GridView,
-                  contentDescription = "网格预览",
-                  onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    mangaZoomed = false
-                    mode = KangGalleryMode.GRID
-                  },
-                )
-              }
-            }
-          }
-
-          activePath?.let { path ->
-            val uri = remember(connection.id, path) { SmbMediaReference(connection.id, path).toUri().toString() }
-            val isFav = uri in favorites
-            val heartScale by animateFloatAsState(
-              targetValue = if (isFav) 1.12f else 1f,
-              animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-              label = "galleryFavScale",
-            )
-            GalleryGlassCircleButton(
-              icon = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-              contentDescription = if (isFav) "取消收藏" else "收藏图片",
-              tint = if (isFav) Color(0xFFFF4D6D) else Color.White,
-              iconScale = heartScale,
-              onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                val current = favoritesPref.get()
-                favoritesPref.set(if (uri in current) current - uri else current + uri)
-              },
+          else -> null
+        }
+        if (headerText != null) {
+          Box(
+            modifier = Modifier
+              .weight(1f)
+              .clip(CircleShape)
+              .background(Color.Black.copy(alpha = 0.50f))
+              .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+              .padding(horizontal = 13.dp, vertical = 8.dp),
+          ) {
+            Text(
+              text = headerText,
+              modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+              color = Color.White,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
+        } else {
+          Box(Modifier.weight(1f))
+        }
 
-          GalleryGlassCircleButton(
-            icon = Icons.Default.Close,
-            contentDescription = "关闭",
+        AnimatedVisibility(visible = isZoomedNow, enter = fadeIn(), exit = fadeOut()) {
+          Surface(
             onClick = {
-              if (mode == KangGalleryMode.SINGLE && directoryImages == null && initialMode != KangGalleryMode.MANGA) {
-                mode = KangGalleryMode.GRID
-              } else {
-                onDismiss()
-              }
+              resetZoomNonce++
+              framing = ShortsFraming()
+              mangaZoomed = false
+            },
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.56f),
+            contentColor = Color.White,
+          ) {
+            Text(
+              "还原",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+            )
+          }
+        }
+
+        if (canSwitchModes) {
+          when (mode) {
+            KangGalleryMode.GRID, KangGalleryMode.SINGLE -> {
+              GalleryGlassPillButton(
+                icon = Icons.AutoMirrored.Filled.MenuBook,
+                label = "漫画",
+                onClick = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  framing = ShortsFraming()
+                  mangaZoomed = false
+                  hudVisible = true
+                  mode = KangGalleryMode.MANGA
+                },
+              )
+            }
+
+            KangGalleryMode.MANGA -> {
+              GalleryGlassPillButton(
+                icon = Icons.Default.Photo,
+                label = "单页",
+                onClick = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  mangaZoomed = false
+                  mode = KangGalleryMode.SINGLE
+                },
+              )
+              GalleryGlassCircleButton(
+                icon = Icons.Default.GridView,
+                contentDescription = "网格预览",
+                onClick = {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  mangaZoomed = false
+                  mode = KangGalleryMode.GRID
+                },
+              )
+            }
+          }
+        }
+
+        activePath?.let { path ->
+          val activeConn = resolveConnection(path)
+          val uri = remember(activeConn.id, path) { SmbMediaReference(activeConn.id, path).toUri().toString() }
+          val isFav = uri in favorites
+          val heartScale by animateFloatAsState(
+            targetValue = if (isFav) 1.12f else 1f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+            label = "galleryFavScale",
+          )
+          GalleryGlassCircleButton(
+            icon = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+            contentDescription = if (isFav) "取消收藏" else "收藏图片",
+            tint = if (isFav) Color(0xFFFF4D6D) else Color.White,
+            iconScale = heartScale,
+            onClick = {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              val current = favoritesPref.get()
+              favoritesPref.set(if (uri in current) current - uri else current + uri)
             },
           )
         }
-      }
 
+        GalleryGlassCircleButton(
+          icon = Icons.Default.Close,
+          contentDescription = "关闭",
+          onClick = {
+            if (mode == KangGalleryMode.SINGLE && directoryImages == null && initialMode != KangGalleryMode.MANGA) {
+              mode = KangGalleryMode.GRID
+            } else {
+              onDismiss()
+            }
+          },
+        )
+      }
+    }
+
+    // Bottom subtle page indicator in SINGLE mode when viewing multiple images (e.g., 随心划 5-card deck or 记录详情).
+    AnimatedVisibility(
+      visible = showChrome && mode == KangGalleryMode.SINGLE && (files?.size ?: 0) > 1,
+      enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
+      exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 2 },
+      modifier = Modifier
+        .align(Alignment.BottomCenter)
+        .navigationBarsPadding()
+        .padding(bottom = 16.dp),
+    ) {
+      val total = files?.size ?: 0
+      Box(
+        modifier = Modifier
+          .clip(CircleShape)
+          .background(Color.Black.copy(alpha = 0.50f))
+          .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+          .padding(horizontal = 14.dp, vertical = 6.dp),
+      ) {
+        Text(
+          text = "${(currentPageIndex + 1).coerceIn(1, total.coerceAtLeast(1))} / $total · 双指缩放 / 双击滑动缩放",
+          color = Color.White.copy(alpha = 0.90f),
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Medium,
+        )
+      }
+    }
+
+    if (showFlightOverlay) {
       FlightClockOverlay()
     }
   }
@@ -496,11 +692,15 @@ private fun ZoomableRemoteImage(
   path: String,
   repository: NetworkRepository,
   viewing: Boolean,
-  framing: ShortsFraming,
-  onTransform: ((ShortsFraming) -> ShortsFraming) -> Unit,
+  resetNonce: Int,
+  onFramingChanged: (ShortsFraming) -> Unit,
   onTransforming: (Boolean) -> Unit,
+  onSingleTap: () -> Unit,
+  onVerticalDismissDrag: (Float) -> Unit,
+  onVerticalDismissEnd: () -> Unit,
   onDisplayed: (suspend () -> Unit)?,
 ) {
+  val scope = rememberCoroutineScope()
   var retry by remember(connection.id, path) { mutableIntStateOf(0) }
   val key = "${connection.id}:full:$path:$retry"
   val result by produceState<Result<Bitmap>?>(null, key) {
@@ -516,89 +716,244 @@ private fun ZoomableRemoteImage(
     }
   }
   val bitmap = result?.getOrNull()
+  val error = result?.exceptionOrNull()
   LaunchedEffect(key, bitmap, onDisplayed != null) {
     if (bitmap != null) onDisplayed?.invoke()
   }
 
-  val latestFraming by rememberUpdatedState(framing)
-  val latestTransform by rememberUpdatedState(onTransform)
-  val latestTransforming by rememberUpdatedState(onTransforming)
+  // Animated scale & pan: snap 1:1 during active gestures, spring-animate on double-tap & reset.
+  val animScale = remember(connection.id, path) { Animatable(1f) }
+  val animPanX = remember(connection.id, path) { Animatable(0f) }
+  val animPanY = remember(connection.id, path) { Animatable(0f) }
+  var logicalFraming by remember(connection.id, path) { mutableStateOf(ShortsFraming()) }
+  var animJob by remember(connection.id, path) { mutableStateOf<Job?>(null) }
+
+  val latestOnFramingChanged by rememberUpdatedState(onFramingChanged)
+  val latestOnTransforming by rememberUpdatedState(onTransforming)
+  val latestOnSingleTap by rememberUpdatedState(onSingleTap)
+  val latestOnVerticalDismissDrag by rememberUpdatedState(onVerticalDismissDrag)
+  val latestOnVerticalDismissEnd by rememberUpdatedState(onVerticalDismissEnd)
+
+  fun snapFraming(next: ShortsFraming) {
+    animJob?.cancel()
+    logicalFraming = next
+    latestOnFramingChanged(next)
+    scope.launch {
+      animScale.snapTo(next.scale)
+      animPanX.snapTo(next.panX)
+      animPanY.snapTo(next.panY)
+    }
+  }
+
+  fun animateFraming(target: ShortsFraming) {
+    animJob?.cancel()
+    logicalFraming = target
+    latestOnFramingChanged(target)
+    animJob = scope.launch {
+      val spec = spring<Float>(dampingRatio = 0.84f, stiffness = 420f)
+      launch { animScale.animateTo(target.scale, spec) }
+      launch { animPanX.animateTo(target.panX, spec) }
+      launch { animPanY.animateTo(target.panY, spec) }
+    }
+  }
+
+  LaunchedEffect(viewing) {
+    if (!viewing && logicalFraming.isZoomed) {
+      snapFraming(ShortsFraming())
+    }
+  }
+
+  LaunchedEffect(resetNonce) {
+    if (resetNonce > 0 && logicalFraming.isZoomed) {
+      animateFraming(ShortsFraming())
+    }
+  }
 
   Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
     when {
       bitmap != null -> {
         val aspect = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)
-        val doubleTapModifier = if (viewing) {
-          Modifier.pointerInput(connection.id, path, aspect) {
-            detectTapGestures(
-              onDoubleTap = { tapOffset ->
-                val viewport = size
-                latestTransform { current ->
-                  if (current.isZoomed) ShortsFraming()
-                  else current.transform(viewport, aspect, tapOffset, 2.5f, Offset.Zero)
-                }
-              },
-            )
-          }
-        } else Modifier
+        val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
 
-        val pinchPanModifier = if (viewing) {
+        // Unified multi-gesture handler:
+        // 1) 2-finger pinch + pan (immediate 1:1 tracking, elastic snapback if < 1x)
+        // 2) Double-tap (smooth spring zoom 1x <-> 2.5x at tap point)
+        // 3) Double-tap + hold + vertical drag (one-handed continuous zoom 1x..4x!)
+        // 4) 1-finger pan when zoomed
+        // 5) 1-finger swipe-down-to-dismiss when unzoomed
+        // 6) Single-tap to toggle HUD
+        val gestureModifier = if (viewing) {
           Modifier.pointerInput(connection.id, path, aspect) {
+            var lastTapTime = 0L
+            var lastTapPos = Offset.Zero
+            var singleTapJob: Job? = null
+
             awaitEachGesture {
-              awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-              var event = awaitPointerEvent(PointerEventPass.Initial)
-              while (!latestFraming.isZoomed && event.changes.count { it.pressed } == 1) {
-                event = awaitPointerEvent(PointerEventPass.Initial)
-              }
-              if (event.changes.none { it.pressed }) return@awaitEachGesture
-
-              val viewport = size
+              val firstDown = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+              val downTime = System.currentTimeMillis()
+              val downPos = firstDown.position
+              val viewport: IntSize = size
               val slop = viewConfiguration.touchSlop
-              var panAccum = Offset.Zero
-              var startedTransform = event.changes.count { it.pressed } > 1
-              if (startedTransform) latestTransforming(true)
+              val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
+              val doubleTapSlop = slop * 4f
+
+              val isSecondTap = (downTime - lastTapTime) <= doubleTapTimeout &&
+                (downPos - lastTapPos).getDistance() <= doubleTapSlop
+              if (isSecondTap) {
+                singleTapJob?.cancel()
+                singleTapJob = null
+              }
+
+              var moved = false
+              var totalDrag = Offset.Zero
+              var modePinch = false
+              var modeZoomPan = false
+              var modeOneHandZoom = false
+              var modeVerticalDismiss = false
+              var oneHandStartFraming = logicalFraming
+              var oneHandDragY = 0f
+
               try {
-                while (event.changes.any { it.pressed }) {
-                  val pointerCount = event.changes.count { it.pressed }
-                  val center = event.calculateCentroid(useCurrent = false)
-                  val zoom = event.calculateZoom()
+                while (true) {
+                  val event = awaitPointerEvent(PointerEventPass.Initial)
+                  val pressedChanges = event.changes.filter { it.pressed }
+                  val pointerCount = pressedChanges.size
+                  if (pointerCount == 0) break
+
+                  if (pointerCount >= 2) {
+                    if (!modePinch) {
+                      modePinch = true
+                      modeVerticalDismiss = false
+                      modeOneHandZoom = false
+                      moved = true
+                      singleTapJob?.cancel()
+                      latestOnTransforming(true)
+                    }
+                    val center = event.calculateCentroid(useCurrent = false)
+                    val zoom = event.calculateZoom()
+                    val pan = event.calculatePan()
+                    if (center != Offset.Unspecified) {
+                      val next = logicalFraming.transform(viewport, aspect, center, zoom, pan)
+                      snapFraming(next)
+                    }
+                    event.changes.forEach { it.consume() }
+                    continue
+                  }
+
+                  // Single pointer active
                   val pan = event.calculatePan()
-                  if (!startedTransform) {
-                    panAccum += pan
-                    if (pointerCount > 1 || panAccum.getDistance() > slop) {
-                      startedTransform = true
-                      latestTransforming(true)
+                  totalDrag += pan
+                  val dist = totalDrag.getDistance()
+
+                  if (modePinch) {
+                    // One finger lifted after pinch: continue panning smoothly if zoomed.
+                    if (logicalFraming.isZoomed && pan != Offset.Zero) {
+                      val center = pressedChanges.first().position
+                      snapFraming(logicalFraming.transform(viewport, aspect, center, 1f, pan))
+                    }
+                    event.changes.forEach { it.consume() }
+                    continue
+                  }
+
+                  if (isSecondTap && !modeOneHandZoom && dist > slop) {
+                    // Double-tap + drag: one-handed vertical slide-to-zoom!
+                    modeOneHandZoom = true
+                    moved = true
+                    oneHandStartFraming = logicalFraming
+                    oneHandDragY = 0f
+                    latestOnTransforming(true)
+                  }
+
+                  if (modeOneHandZoom) {
+                    oneHandDragY += pan.y
+                    // Slide down to zoom in, slide up to zoom out (smooth exponential feel).
+                    val factor = exp((oneHandDragY / (viewport.height * 0.28f).coerceAtLeast(180f)).toDouble()).toFloat()
+                    val targetScale = (oneHandStartFraming.scale * factor).coerceIn(1f, 4f)
+                    val relZoom = targetScale / logicalFraming.scale.coerceAtLeast(1f)
+                    val next = logicalFraming.transform(viewport, aspect, downPos, relZoom, Offset.Zero)
+                    snapFraming(next)
+                    event.changes.forEach { it.consume() }
+                    continue
+                  }
+
+                  if (logicalFraming.isZoomed) {
+                    if (!modeZoomPan && dist > slop) {
+                      modeZoomPan = true
+                      moved = true
+                      singleTapJob?.cancel()
+                      latestOnTransforming(true)
+                    }
+                    if (modeZoomPan) {
+                      val center = pressedChanges.first().position
+                      snapFraming(logicalFraming.transform(viewport, aspect, center, 1f, pan))
+                      event.changes.forEach { it.consume() }
+                    }
+                  } else {
+                    // Unzoomed 1-finger drag: downward vertical swipe dismisses, horizontal swipe goes to HorizontalPager!
+                    if (!modeVerticalDismiss && !moved && dist > slop) {
+                      moved = true
+                      if (totalDrag.y > 0f && abs(totalDrag.y) > abs(totalDrag.x) * 1.35f) {
+                        modeVerticalDismiss = true
+                        singleTapJob?.cancel()
+                        latestOnTransforming(true)
+                        latestOnVerticalDismissDrag(totalDrag.y)
+                        event.changes.forEach { it.consume() }
+                      }
+                    } else if (modeVerticalDismiss) {
+                      latestOnVerticalDismissDrag(pan.y)
+                      event.changes.forEach { it.consume() }
                     }
                   }
-                  if (startedTransform && center != Offset.Unspecified) {
-                    latestTransform { it.transform(viewport, aspect, center, zoom, pan) }
-                    event.changes.forEach { it.consume() }
-                  }
-                  event = awaitPointerEvent(PointerEventPass.Initial)
                 }
-                if (startedTransform) {
-                  event.changes.forEach { it.consume() }
+
+                // Pointer(s) lifted
+                if (modeVerticalDismiss) {
+                  latestOnVerticalDismissEnd()
+                } else if (!moved && !modePinch && !modeZoomPan && !modeOneHandZoom) {
+                  if (isSecondTap) {
+                    // Pure double-tap: smooth spring zoom toggle at tap coordinates!
+                    lastTapTime = 0L
+                    val target = if (logicalFraming.isZoomed) {
+                      ShortsFraming()
+                    } else {
+                      logicalFraming.transform(viewport, aspect, downPos, 2.5f, Offset.Zero)
+                    }
+                    animateFraming(target)
+                  } else {
+                    lastTapTime = System.currentTimeMillis()
+                    lastTapPos = downPos
+                    singleTapJob?.cancel()
+                    singleTapJob = scope.launch {
+                      delay(doubleTapTimeout)
+                      latestOnSingleTap()
+                    }
+                  }
+                } else if ((modePinch || modeOneHandZoom) && logicalFraming.scale < 1.03f) {
+                  animateFraming(ShortsFraming())
                 }
               } finally {
-                if (startedTransform) latestTransforming(false)
+                if (modePinch || modeZoomPan || modeOneHandZoom || modeVerticalDismiss) {
+                  latestOnTransforming(false)
+                }
               }
             }
           }
         } else Modifier
 
-        Box(Modifier.fillMaxSize().then(doubleTapModifier).then(pinchPanModifier)) {
+        Box(Modifier.fillMaxSize().then(gestureModifier)) {
           Image(
-            bitmap = bitmap.asImageBitmap(),
+            bitmap = imageBitmap,
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier
               .fillMaxSize()
               .graphicsLayer {
                 if (viewing) {
-                  scaleX = framing.scale
-                  scaleY = framing.scale
-                  translationX = framing.panX * minOf(size.width, size.height * aspect) * framing.scale
-                  translationY = framing.panY * minOf(size.height, size.width / aspect) * framing.scale
+                  val s = animScale.value
+                  scaleX = s
+                  scaleY = s
+                  translationX = animPanX.value * minOf(size.width, size.height * aspect) * s
+                  translationY = animPanY.value * minOf(size.height, size.width / aspect) * s
                 }
               },
           )
@@ -606,10 +961,16 @@ private fun ZoomableRemoteImage(
       }
       result == null -> CircularProgressIndicator(color = Color.White)
       else -> Column(
+        modifier = Modifier.padding(horizontal = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Text("无法加载图片", color = Color.White.copy(alpha = 0.85f))
+        Text(
+          text = friendlySmbImageError(error),
+          color = Color.White.copy(alpha = 0.88f),
+          textAlign = TextAlign.Center,
+          style = MaterialTheme.typography.bodyMedium,
+        )
         FilledTonalButton(onClick = { retry++ }, shape = CircleShape) {
           Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
           Text("重试", modifier = Modifier.padding(start = 6.dp))
@@ -632,23 +993,26 @@ internal fun RemoteImage(
 ) {
   val cache = koinInject<MemoryThumbnailLoader>()
   val key = "${connection.id}:$target:$lastModified:$path"
-  val cached = remember(key, thumbnail) { if (thumbnail) cache.get(key) else null }
-  val result by produceState<Result<Bitmap>?>(cached?.let { Result.success(it) }, key) {
-    if (value != null) return@produceState
+  var result by remember(key, thumbnail) {
+    mutableStateOf<Result<Bitmap>?>(if (thumbnail) cache.get(key)?.let { Result.success(it) } else null)
+  }
+  LaunchedEffect(key, thumbnail) {
+    if (result?.isSuccess == true) return@LaunchedEffect
     if (thumbnail) {
       cache.get(key)?.let {
-        value = Result.success(it)
-        return@produceState
+        result = Result.success(it)
+        return@LaunchedEffect
       }
     }
+    result = null
     try {
       val bitmap = loadSmbImageBitmap(repository, connection, path, target)
       if (thumbnail) cache.put(key, bitmap)
-      value = Result.success(bitmap)
+      result = Result.success(bitmap)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      value = Result.failure(e)
+      result = Result.failure(e)
     }
   }
   val bitmap = result?.getOrNull()

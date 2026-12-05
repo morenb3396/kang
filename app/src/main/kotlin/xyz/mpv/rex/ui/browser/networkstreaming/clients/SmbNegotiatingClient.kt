@@ -23,6 +23,7 @@ class SmbNegotiatingClient(override val connection: NetworkConnection) : Network
   override suspend fun getFileStream(path: String): Result<InputStream> = delegate.getFileStream(path)
   override suspend fun getFileUri(path: String): Result<Uri> = delegate.getFileUri(path)
   override suspend fun getFileSize(path: String): Result<Long> = delegate.getFileSize(path)
+  override suspend fun writeFile(path: String, bytes: ByteArray): Result<Unit> = delegate.writeFile(path, bytes)
 
   /** Exposes the negotiated implementation to the local seek proxy without leaking it to UI code. */
   internal suspend fun activeClient(): NetworkClient {

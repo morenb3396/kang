@@ -145,6 +145,7 @@ fun TopRightPlayerControlsPortrait(
     shape = RoundedCornerShape(16.dp),
   ) {
     SmbReadRate()
+    SmbFavoriteButton(buttonSize = 38.dp)
     ControlsButton(
       icon = Icons.Default.MoreVert,
       onClick = { onOpenSheet(Sheets.More) },

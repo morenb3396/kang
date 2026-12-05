@@ -32,6 +32,9 @@ fun NetworkVideoCard(
   modifier: Modifier = Modifier,
   onLongClick: (() -> Unit)? = null,
   isSelected: Boolean = false,
+  progressPercentage: Float? = null,
+  isWatched: Boolean = false,
+  watchedLabel: String? = null,
 ) {
   val thumbnailRepository = koinInject<ThumbnailRepository>()
   val targetThumbnailSize = 144.dp
@@ -76,8 +79,25 @@ fun NetworkVideoCard(
     onClick = onClick,
     onLongClick = onLongClick,
     isSelected = isSelected,
+    isWatched = isWatched,
+    progressPercentage = progressPercentage,
     maxTitleLines = maxLines,
     chipsContent = {
+      if (!watchedLabel.isNullOrBlank()) {
+        MediaMetadataChip(
+          text = watchedLabel,
+          color = if (isWatched) {
+            MaterialTheme.colorScheme.primaryContainer
+          } else {
+            MaterialTheme.colorScheme.secondaryContainer
+          },
+          contentColor = if (isWatched) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+          } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+          },
+        )
+      }
       if (uiSettings.showSizeChip && file.size > 0) {
         MediaMetadataChip(text = MediaFormatter.formatFileSize(file.size))
       }

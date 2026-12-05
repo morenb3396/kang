@@ -257,6 +257,31 @@ class SmbClient(connection: NetworkConnection) : BaseNetworkClient(connection) {
         }
     }
 
+    override suspend fun performWriteFile(path: String, bytes: ByteArray) {
+        executeWithRetry {
+            val share = diskShare?.takeIf { it.isConnected }
+                ?: throw java.net.SocketException("Share is null or disconnected")
+            val smbPath = path.trim('/').replace('/', '\\')
+            require(smbPath.isNotEmpty()) { "无效的同步文件路径" }
+            val file = share.openFile(
+                smbPath,
+                EnumSet.of(AccessMask.GENERIC_WRITE),
+                null,
+                SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OVERWRITE_IF,
+                null,
+            )
+            try {
+                file.outputStream.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                }
+            } finally {
+                runCatching { file.close() }
+            }
+        }
+    }
+
     private fun getMimeType(fileName: String): String? {
         val extension = fileName.substringAfterLast('.', "").lowercase()
         val mime = FileTypeUtils.getMimeTypeFromExtension(extension)

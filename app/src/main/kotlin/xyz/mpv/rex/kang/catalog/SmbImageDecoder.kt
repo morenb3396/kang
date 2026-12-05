@@ -4,13 +4,23 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.repository.NetworkRepository
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.FileNotFoundException
 import java.io.InputStream
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.TimeoutException
 
 private val imageDecoders = Semaphore(3)
 private const val MAX_IMAGE_BYTES = 48 * 1024 * 1024
@@ -22,8 +32,11 @@ internal suspend fun loadSmbImageBitmap(
   path: String,
   target: Int,
 ): Bitmap = withContext(Dispatchers.IO) {
+  currentCoroutineContext().ensureActive()
   imageDecoders.withPermit {
+    currentCoroutineContext().ensureActive()
     val bytes = readSmbBytesWithRetry(repository, connection, path)
+    currentCoroutineContext().ensureActive()
     require(bytes.isNotEmpty()) { "图片文件为空" }
 
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -48,6 +61,31 @@ internal suspend fun loadSmbImageBitmap(
   }
 }
 
+internal fun friendlySmbImageError(error: Throwable?): String {
+  if (error == null) return "图片加载失败，请重试"
+  val chain = generateSequence(error) { it.cause }.toList()
+  val combinedMsg = chain.mapNotNull { it.message }.joinToString(" ").lowercase()
+  return when {
+    chain.any { it is TimeoutException || it is SocketTimeoutException } || combinedMsg.contains("timeout") ->
+      "SMB 服务器响应超时，请稍后重试"
+    chain.any { it is UnknownHostException || it is NoRouteToHostException || it is ConnectException } ->
+      "无法连接到局域网服务器，请检查 Wi-Fi 或 NAS 状态"
+    chain.any { it is FileNotFoundException } ||
+      combinedMsg.contains("status_object_name_not_found") ||
+      combinedMsg.contains("status_object_path_not_found") ||
+      combinedMsg.contains("no such file") ->
+      "图片文件已移动或被删除"
+    combinedMsg.contains("status_access_denied") || combinedMsg.contains("status_logon_failure") ->
+      "SMB 访问权限不足或凭据已失效"
+    chain.any { it is SocketException || it is EOFException } || combinedMsg.contains("transport") ->
+      "SMB 连接短暂中断，请点击重试"
+    combinedMsg.contains("过大") -> "图片体积超出内存上限"
+    combinedMsg.contains("解码") || combinedMsg.contains("尺寸") || combinedMsg.contains("为空") ->
+      error.message ?: "图片格式不支持或文件已损坏"
+    else -> "图片加载失败，请稍后重试"
+  }
+}
+
 private suspend fun readSmbBytesWithRetry(
   repository: NetworkRepository,
   connection: NetworkConnection,
@@ -55,6 +93,7 @@ private suspend fun readSmbBytesWithRetry(
 ): ByteArray {
   var lastError: Exception? = null
   repeat(2) { attempt ->
+    currentCoroutineContext().ensureActive()
     try {
       return repository.openFile(connection, path).getOrThrow().use { stream ->
         readBoundedBytes(stream)
@@ -64,6 +103,7 @@ private suspend fun readSmbBytesWithRetry(
     } catch (e: Exception) {
       lastError = e
       if (attempt == 0) {
+        currentCoroutineContext().ensureActive()
         runCatching { repository.connect(connection) }
       }
     }
@@ -71,11 +111,12 @@ private suspend fun readSmbBytesWithRetry(
   throw lastError ?: IllegalStateException("无法读取图片")
 }
 
-private fun readBoundedBytes(stream: InputStream): ByteArray {
+private suspend fun readBoundedBytes(stream: InputStream): ByteArray {
   val output = ByteArrayOutputStream(64 * 1024)
   val buffer = ByteArray(32 * 1024)
   var total = 0
   while (true) {
+    currentCoroutineContext().ensureActive()
     val read = stream.read(buffer)
     if (read <= 0) break
     total += read

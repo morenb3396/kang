@@ -134,6 +134,12 @@ fun KangCatalogScreen() {
       if (type == null || type == fileType) saved to reference else null
     }
   }
+  val favoriteImages = remember(favoriteMedia) {
+    favoriteMedia.mapNotNull { (saved, ref) ->
+      if (MediaKinds.isImage(ref.path.substringAfterLast('/'))) saved to KangImageItem(ref.connectionId, ref.path)
+      else null
+    }
+  }
   val navHeight = LocalNavigationBarHeight.current
 
   Column(
@@ -320,7 +326,14 @@ fun KangCatalogScreen() {
                   server == null -> Text("$name · 服务器不可用", Modifier.weight(1f))
                   image -> Row(
                     Modifier.weight(1f).clip(MaterialTheme.shapes.large)
-                      .clickable(role = Role.Button) { backstack.openRecentMedia(saved, context, "favorite") }
+                      .clickable(role = Role.Button) {
+                        val idx = favoriteImages.indexOfFirst { it.first == saved }
+                        if (idx >= 0 && favoriteImages.isNotEmpty()) {
+                          backstack.openImageDeck(favoriteImages.map { it.second }, idx)
+                        } else {
+                          backstack.openRecentMedia(saved, context, "favorite")
+                        }
+                      }
                       .padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,

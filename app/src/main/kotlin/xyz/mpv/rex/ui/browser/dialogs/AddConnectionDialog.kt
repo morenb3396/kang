@@ -71,31 +71,33 @@ fun AddConnectionSheet(
     onDismiss()
   }
 
+  val buildConnection = {
+    NetworkConnection(
+      name = name.ifBlank { "${protocol.displayName} - $host" },
+      protocol = protocol,
+      host = host.trim(),
+      port = port.toIntOrNull() ?: protocol.defaultPort,
+      username = if (isAnonymous) "" else username,
+      password = if (isAnonymous) "" else password,
+      path = path.ifBlank { "/" },
+      isAnonymous = isAnonymous,
+      useHttps = useHttps,
+      domain = domain.trim(),
+      authMode = when {
+        isAnonymous -> SmbAuthMode.GUEST
+        domain.isNotBlank() -> SmbAuthMode.DOMAIN
+        else -> SmbAuthMode.PASSWORD
+      },
+      scanRootsJson = Json.encodeToString(
+        ListSerializer(String.serializer()),
+        scanRoots.lines().map(String::trim).filter(String::isNotBlank),
+      ),
+      allowSmb1 = allowSmb1,
+    )
+  }
+
   val handleSave = {
-    val connection =
-      NetworkConnection(
-        name = name.ifBlank { "${protocol.displayName} - $host" },
-        protocol = protocol,
-        host = host,
-        port = port.toIntOrNull() ?: protocol.defaultPort,
-        username = if (isAnonymous) "" else username,
-        password = if (isAnonymous) "" else password,
-        path = path.ifBlank { "/" },
-        isAnonymous = isAnonymous,
-        useHttps = useHttps,
-        domain = domain.trim(),
-        authMode = when {
-          isAnonymous -> SmbAuthMode.GUEST
-          domain.isNotBlank() -> SmbAuthMode.DOMAIN
-          else -> SmbAuthMode.PASSWORD
-        },
-        scanRootsJson = Json.encodeToString(
-          ListSerializer(String.serializer()),
-          scanRoots.lines().map(String::trim).filter(String::isNotBlank),
-        ),
-        allowSmb1 = allowSmb1,
-      )
-    onSave(connection)
+    onSave(buildConnection())
   }
 
   AlertDialog(
@@ -172,6 +174,18 @@ fun AddConnectionSheet(
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
         placeholder = { Text("192.168.1.100", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+      )
+
+      SmbConnectionAssistSection(
+        protocol = protocol,
+        buildDraftConnection = buildConnection,
+        canTest = host.isNotBlank() && (isAnonymous || username.isNotBlank()),
+        onSelectHost = { ip, suggestedName ->
+          host = ip
+          if (name.isBlank() && !suggestedName.isNullOrBlank()) {
+            name = suggestedName
+          }
+        },
       )
 
       // Port and Path in one row

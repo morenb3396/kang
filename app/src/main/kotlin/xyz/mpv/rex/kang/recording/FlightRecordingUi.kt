@@ -121,6 +121,8 @@ import xyz.mpv.rex.domain.network.SmbMediaReference
 import xyz.mpv.rex.kang.catalog.MediaKinds
 import xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader
 import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
+import xyz.mpv.rex.kang.ui.KangImageItem
+import xyz.mpv.rex.kang.ui.openImageDeck
 import xyz.mpv.rex.kang.ui.openRecentMedia
 import xyz.mpv.rex.preferences.PrivacyPreferences
 import xyz.mpv.rex.preferences.preference.collectAsState
@@ -863,6 +865,17 @@ internal data class FlightRecordRoute(val id: String) : Screen {
           Text(if (keepHistory) "记录不可用" else "观看历史已关闭")
         }
       } else {
+        val orderedItems = remember(entry.videos) { entry.videos.sortedBy { it.visitOrder } }
+        val recordedImages = remember(orderedItems) {
+          orderedItems.mapNotNull { item ->
+            val ref = SmbMediaReference.fromUri(Uri.parse(item.mediaUri))
+            if (ref != null && (MediaKinds.isImage(item.name) || MediaKinds.isImage(ref.path))) {
+              item.mediaUri to KangImageItem(ref.connectionId, ref.path)
+            } else {
+              null
+            }
+          }
+        }
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
           item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -888,7 +901,7 @@ internal data class FlightRecordRoute(val id: String) : Screen {
               )
             }
           }
-          items(entry.videos.sortedBy { it.visitOrder }, key = { it.mediaUri }) { video ->
+          items(orderedItems, key = { it.mediaUri }) { video ->
             val isImage = remember(video.mediaUri, video.name) {
               MediaKinds.isImage(video.name) ||
                 SmbMediaReference.fromUri(Uri.parse(video.mediaUri))?.let { MediaKinds.isImage(it.path) } == true
@@ -919,7 +932,12 @@ internal data class FlightRecordRoute(val id: String) : Screen {
                     try {
                       if (canLaunchRecordedVideo(context, network, video.mediaUri) && privacy.keepHistory.get()) {
                         if (isImage) {
-                          backStack.openRecentMedia(video.mediaUri, context, "flight_record")
+                          val idx = recordedImages.indexOfFirst { it.first == video.mediaUri }
+                          if (idx >= 0 && recordedImages.isNotEmpty()) {
+                            backStack.openImageDeck(recordedImages.map { it.second }, idx)
+                          } else {
+                            backStack.openRecentMedia(video.mediaUri, context, "flight_record")
+                          }
                         } else {
                           MediaUtils.playFile(video.mediaUri, context, "flight_record", initialPositionMs = video.lastPositionMs ?: 0L)
                         }

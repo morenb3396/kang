@@ -48,12 +48,19 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import android.widget.Toast
 import `is`.xyz.mpv.MPVLib
 import kotlinx.coroutines.delay
+import org.koin.compose.koinInject
 import xyz.mpv.rex.domain.network.NetworkProtocol
+import xyz.mpv.rex.kang.catalog.shortsFavorites
+import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.ui.browser.networkstreaming.proxy.NetworkStreamingProxy
 import java.util.Locale
 import androidx.compose.ui.Alignment
@@ -109,6 +116,38 @@ internal fun SmbReadRate() {
       modifier = Modifier.semantics { contentDescription = "SMB 拉取速度 $label" },
     )
   }
+}
+
+@Composable
+internal fun SmbFavoriteButton(buttonSize: Dp = 38.dp) {
+  val prefs = koinInject<PreferenceStore>()
+  val context = LocalContext.current
+  val favoritesPref = remember(prefs) { prefs.shortsFavorites() }
+  val favorites by favoritesPref.collectAsState()
+  val smbUri by produceState<String?>(null) {
+    while (true) {
+      value = runCatching {
+        val path = MPVLib.getPropertyString("path")
+        NetworkStreamingProxy.smbMediaReference(path)?.toUri()?.toString()
+      }.getOrNull()
+      delay(600)
+    }
+  }
+  val activeUri = smbUri ?: return
+  val isFav = activeUri in favorites
+  ControlsButton(
+    icon = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+    color = if (isFav) Color(0xFFFF4D6D) else null,
+    isActive = isFav,
+    title = if (isFav) "取消收藏" else "收藏视频",
+    onClick = {
+      val current = favoritesPref.get()
+      val added = activeUri !in current
+      favoritesPref.set(if (added) current + activeUri else current - activeUri)
+      Toast.makeText(context, if (added) "已加入 Kang 收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
+    },
+    modifier = Modifier.size(buttonSize),
+  )
 }
 
 @Composable
@@ -568,6 +607,7 @@ fun RenderPlayerButton(
           // Hide more options inside more options sheet
       } else {
           SmbReadRate()
+          SmbFavoriteButton(buttonSize = buttonSize)
           ControlsButton(
             Icons.Default.MoreVert,
             onClick = { onOpenSheet(Sheets.More) },

@@ -65,20 +65,22 @@ fun EditConnectionSheet(
     onDismiss()
   }
 
+  val buildUpdatedConnection = {
+    connection.copy(
+      name = name,
+      protocol = protocol,
+      host = host.trim(),
+      port = port.toIntOrNull() ?: protocol.defaultPort,
+      username = if (isAnonymous) "" else username,
+      password = if (isAnonymous) "" else password,
+      path = path.ifBlank { "/" },
+      isAnonymous = isAnonymous,
+      useHttps = useHttps,
+    )
+  }
+
   val handleSave = {
-    val updatedConnection =
-      connection.copy(
-        name = name,
-        protocol = protocol,
-        host = host,
-        port = port.toIntOrNull() ?: protocol.defaultPort,
-        username = if (isAnonymous) "" else username,
-        password = if (isAnonymous) "" else password,
-        path = path.ifBlank { "/" },
-        isAnonymous = isAnonymous,
-        useHttps = useHttps,
-      )
-    onSave(updatedConnection)
+    onSave(buildUpdatedConnection())
   }
 
   AlertDialog(
@@ -154,6 +156,18 @@ fun EditConnectionSheet(
               modifier = Modifier.fillMaxWidth(),
               singleLine = true,
               placeholder = { Text("192.168.1.100", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            )
+
+            SmbConnectionAssistSection(
+              protocol = protocol,
+              buildDraftConnection = buildUpdatedConnection,
+              canTest = host.isNotBlank() && (isAnonymous || username.isNotBlank()),
+              onSelectHost = { ip, suggestedName ->
+                host = ip
+                if (name.isBlank() && !suggestedName.isNullOrBlank()) {
+                  name = suggestedName
+                }
+              },
             )
 
             // Port and Path in one row

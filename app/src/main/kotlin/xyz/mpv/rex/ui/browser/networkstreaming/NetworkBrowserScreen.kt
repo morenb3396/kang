@@ -1,12 +1,19 @@
 package xyz.mpv.rex.ui.browser.networkstreaming
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,22 +21,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.Surface
-import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -42,36 +55,43 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.serialization.Serializable
+import org.koin.compose.koinInject
+import xyz.mpv.rex.database.MpvExDatabase
 import xyz.mpv.rex.database.dao.NetworkConnectionDao
+import xyz.mpv.rex.database.entities.PlaybackStateEntity
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkFile
+import xyz.mpv.rex.domain.network.SmbMediaReference
+import xyz.mpv.rex.kang.catalog.MediaKinds
+import xyz.mpv.rex.kang.catalog.naturalPathComparator
+import xyz.mpv.rex.kang.catalog.normalizeRemotePath
+import xyz.mpv.rex.kang.server.KangPinnedFoldersStore
+import xyz.mpv.rex.kang.ui.KangGalleryMode
+import xyz.mpv.rex.kang.ui.KangImageGallery
+import xyz.mpv.rex.kang.ui.RemoteImage
 import xyz.mpv.rex.preferences.UiSettings
-import xyz.mpv.rex.preferences.preference.collectAsState
+import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.presentation.Screen
 import xyz.mpv.rex.presentation.components.pullrefresh.PullRefreshBox
+import xyz.mpv.rex.repository.NetworkRepository
 import xyz.mpv.rex.ui.browser.cards.NetworkFolderCard
 import xyz.mpv.rex.ui.browser.cards.NetworkVideoCard
 import xyz.mpv.rex.ui.browser.components.BrowserTopBar
+import xyz.mpv.rex.ui.browser.components.FastScrollbar
 import xyz.mpv.rex.ui.browser.dialogs.NetworkSortDialog
 import xyz.mpv.rex.ui.browser.states.EmptyState
 import xyz.mpv.rex.ui.utils.LocalBackStack
 import xyz.mpv.rex.ui.utils.navigateBack
 import xyz.mpv.rex.utils.storage.FileTypeUtils
 import java.io.File
-import kotlinx.serialization.Serializable
-import androidx.compose.foundation.layout.fillMaxHeight
-import xyz.mpv.rex.ui.browser.components.FastScrollbar
-import xyz.mpv.rex.kang.catalog.MediaKinds
-import xyz.mpv.rex.kang.catalog.naturalPathComparator
-import xyz.mpv.rex.kang.ui.KangGalleryMode
-import xyz.mpv.rex.kang.ui.KangImageGallery
-import xyz.mpv.rex.kang.ui.RemoteImage
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import xyz.mpv.rex.repository.NetworkRepository
 
 @Serializable
 data class NetworkBrowserScreen(
@@ -84,6 +104,8 @@ data class NetworkBrowserScreen(
   override fun Content() {
     val backstack = LocalBackStack.current
     val context = LocalContext.current
+    val database = koinInject<MpvExDatabase>()
+    val preferenceStore = koinInject<PreferenceStore>()
 
     val viewModel: NetworkBrowserViewModel =
       viewModel(
@@ -98,42 +120,77 @@ data class NetworkBrowserScreen(
 
     val filesState = viewModel.items.collectAsState()
     val files = filesState.value
-    val images = remember(files) {
-      files
+    var searchOpen by rememberSaveable(connectionId, currentPath) { mutableStateOf(false) }
+    var searchQuery by rememberSaveable(connectionId, currentPath) { mutableStateOf("") }
+
+    val filteredFiles = remember(files, searchQuery) {
+      val q = searchQuery.trim()
+      if (q.isEmpty()) files else files.filter { it.name.contains(q, ignoreCase = true) }
+    }
+    val folders = remember(filteredFiles) { filteredFiles.filter { it.isDirectory } }
+    val videos = remember(filteredFiles) {
+      filteredFiles.filter { !it.isDirectory && FileTypeUtils.isMediaFile(File(it.name)) }
+    }
+    val images = remember(filteredFiles) {
+      filteredFiles
         .filter { !it.isDirectory && MediaKinds.isImage(it.name) }
         .sortedWith { a, b -> naturalPathComparator.compare(a.path, b.path) }
     }
+
+    val playbackStates by remember(database) { database.videoDataDao().observeAllPlaybackStates() }
+      .collectAsState(initial = emptyList())
+    val playbackStateMap = remember(playbackStates) {
+      playbackStates.associateBy { it.mediaTitle }
+    }
+
+    val pinnedFolders by remember(preferenceStore) { KangPinnedFoldersStore.observe(preferenceStore) }
+      .collectAsState(initial = emptyList())
+    val isCurrentPinned = remember(pinnedFolders, connectionId, currentPath) {
+      KangPinnedFoldersStore.isPinned(pinnedFolders, connectionId, currentPath)
+    }
+
     var selectedImage by remember(connectionId, currentPath) { mutableStateOf<NetworkFile?>(null) }
     var galleryLaunchMode by remember(connectionId, currentPath) { mutableStateOf<KangGalleryMode?>(null) }
-    val repository = org.koin.compose.koinInject<NetworkRepository>()
+    val repository = koinInject<NetworkRepository>()
     val isLoading by viewModel.isLoading.collectAsState()
     val uiSettings by viewModel.uiSettings.collectAsState()
     val error by viewModel.error.collectAsState()
 
-    // UI State
     val isRefreshing = remember { mutableStateOf(false) }
     val sortDialogOpen = rememberSaveable { mutableStateOf(false) }
 
-    // Load files when connectionId or currentPath changes
+    val normalizedPath = remember(currentPath) { normalizeRemotePath(currentPath) }
+    val topBarTitle = remember(normalizedPath, connectionName) {
+      normalizedPath.trim('/').substringAfterLast('/').ifBlank { connectionName }
+    }
+
     LaunchedEffect(connectionId, currentPath) {
       viewModel.loadData()
     }
 
     BackHandler {
-      backstack.navigateBack()
+      if (searchOpen) {
+        searchOpen = false
+        searchQuery = ""
+      } else {
+        backstack.navigateBack()
+      }
     }
 
     Scaffold(
       topBar = {
         BrowserTopBar(
-          title = connectionName,
+          title = topBarTitle,
           isInSelectionMode = false,
           selectedCount = 0,
           totalCount = 0,
           onBackClick = { backstack.navigateBack() },
           onCancelSelection = {},
           onSortClick = { sortDialogOpen.value = true },
-          onSearchClick = null,
+          onSearchClick = {
+            searchOpen = !searchOpen
+            if (!searchOpen) searchQuery = ""
+          },
           onSettingsClick = {
             backstack.add(xyz.mpv.rex.kang.ui.KangSettingsRoute)
           },
@@ -148,52 +205,122 @@ data class NetworkBrowserScreen(
         )
       },
     ) { padding ->
-      NetworkBrowserContent(
-        folders = remember { derivedStateOf { filesState.value.filter { it.isDirectory } } }.value,
-        videos = remember { derivedStateOf { filesState.value.filter { !it.isDirectory && FileTypeUtils.isMediaFile(File(it.name)) } } }.value,
-        images = images,
-        connectionId = connectionId,
-        connectionName = connectionName,
-        isLoading = isLoading && files.isEmpty(),
-        uiSettings = uiSettings,
-        isRefreshing = isRefreshing,
-        error = error,
-        onRefresh = { viewModel.loadData() },
-        onFolderClick = { folder ->
-          backstack.add(
-            NetworkBrowserScreen(
-              connectionId = connectionId,
-              connectionName = connectionName,
-              currentPath = folder.path,
-            ),
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(padding),
+      ) {
+        NetworkBreadcrumbBar(
+          connectionName = connectionName,
+          currentPath = normalizedPath,
+          isPinned = isCurrentPinned,
+          onNavigateToPath = { targetPath ->
+            if (normalizeRemotePath(targetPath) == normalizedPath) return@NetworkBreadcrumbBar
+            val targetNorm = normalizeRemotePath(targetPath)
+            val existingIdx = backstack.indexOfLast { screen ->
+              screen is NetworkBrowserScreen &&
+                screen.connectionId == connectionId &&
+                normalizeRemotePath(screen.currentPath) == targetNorm
+            }
+            if (existingIdx >= 0) {
+              while (backstack.lastIndex > existingIdx) {
+                backstack.removeAt(backstack.lastIndex)
+              }
+            } else {
+              backstack.add(
+                NetworkBrowserScreen(
+                  connectionId = connectionId,
+                  connectionName = connectionName,
+                  currentPath = targetNorm.ifEmpty { "/" },
+                ),
+              )
+            }
+          },
+          onTogglePin = {
+            val nowPinned = KangPinnedFoldersStore.toggle(
+              prefs = preferenceStore,
+              serverId = connectionId,
+              serverName = connectionName,
+              path = normalizedPath,
+            )
+            Toast.makeText(
+              context,
+              if (nowPinned) "已置顶到首页「快捷目录」" else "已取消首页置顶",
+              Toast.LENGTH_SHORT,
+            ).show()
+          },
+        )
+
+        AnimatedVisibility(visible = searchOpen) {
+          OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("搜索当前目录的文件夹、视频或图片…") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            trailingIcon = {
+              if (searchQuery.isNotEmpty()) {
+                IconButton(onClick = { searchQuery = "" }) {
+                  Icon(Icons.Filled.Close, contentDescription = "清空", modifier = Modifier.size(18.dp))
+                }
+              }
+            },
+            singleLine = true,
+            shape = CircleShape,
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 14.dp, vertical = 6.dp),
           )
-        },
-        onVideoClick = { video ->
-          viewModel.playVideo(video)
-        },
-        onImageClick = {
-          galleryLaunchMode = KangGalleryMode.SINGLE
-          selectedImage = it
-        },
-        onMangaModeClick = {
-          images.firstOrNull()?.let { first ->
-            galleryLaunchMode = KangGalleryMode.MANGA
-            selectedImage = first
-          }
-        },
-        modifier = Modifier.padding(padding),
-      )
+        }
+
+        NetworkBrowserContent(
+          folders = folders,
+          videos = videos,
+          images = images,
+          playbackStateMap = playbackStateMap,
+          connectionId = connectionId,
+          connectionName = connectionName,
+          isLoading = isLoading && files.isEmpty(),
+          uiSettings = uiSettings,
+          isRefreshing = isRefreshing,
+          error = error,
+          searchQuery = searchQuery.trim(),
+          onRefresh = { viewModel.loadData() },
+          onFolderClick = { folder ->
+            backstack.add(
+              NetworkBrowserScreen(
+                connectionId = connectionId,
+                connectionName = connectionName,
+                currentPath = folder.path,
+              ),
+            )
+          },
+          onVideoClick = { video ->
+            viewModel.playVideo(video)
+          },
+          onImageClick = {
+            galleryLaunchMode = KangGalleryMode.SINGLE
+            selectedImage = it
+          },
+          onMangaModeClick = {
+            images.firstOrNull()?.let { first ->
+              galleryLaunchMode = KangGalleryMode.MANGA
+              selectedImage = first
+            }
+          },
+          modifier = Modifier.weight(1f),
+        )
+      }
     }
 
     selectedImage?.let { image ->
-      val dao = org.koin.compose.koinInject<NetworkConnectionDao>()
+      val dao = koinInject<NetworkConnectionDao>()
       val server by androidx.compose.runtime.produceState<NetworkConnection?>(null, connectionId) {
         value = dao.getConnectionById(connectionId)
       }
       server?.let {
         KangImageGallery(
           connection = it,
-          rootPath = currentPath,
+          rootPath = normalizedPath,
           repository = repository,
           onDismiss = {
             selectedImage = null
@@ -214,16 +341,145 @@ data class NetworkBrowserScreen(
 }
 
 @Composable
+private fun NetworkBreadcrumbBar(
+  connectionName: String,
+  currentPath: String,
+  isPinned: Boolean,
+  onNavigateToPath: (String) -> Unit,
+  onTogglePin: () -> Unit,
+) {
+  val segments = remember(currentPath) {
+    currentPath.trim('/').split('/').filter { it.isNotBlank() }
+  }
+  val scrollState = rememberScrollState()
+  LaunchedEffect(currentPath) {
+    scrollState.animateScrollTo(scrollState.maxValue)
+  }
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 12.dp, vertical = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Row(
+      modifier = Modifier
+        .weight(1f)
+        .horizontalScroll(scrollState),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      BreadcrumbChip(
+        label = connectionName.ifBlank { "根目录" },
+        isCurrent = segments.isEmpty(),
+        onClick = { onNavigateToPath("/") },
+      )
+      var runningPath = ""
+      segments.forEachIndexed { index, segment ->
+        Icon(
+          imageVector = Icons.Default.ChevronRight,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+          modifier = Modifier.size(16.dp),
+        )
+        runningPath = "$runningPath/$segment"
+        val target = runningPath
+        BreadcrumbChip(
+          label = segment,
+          isCurrent = index == segments.lastIndex,
+          onClick = { onNavigateToPath(target) },
+        )
+      }
+    }
+
+    Surface(
+      onClick = onTogglePin,
+      shape = CircleShape,
+      color = if (isPinned) {
+        MaterialTheme.colorScheme.primaryContainer
+      } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+      },
+      contentColor = if (isPinned) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+      } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+      },
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Icon(
+          imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+          contentDescription = if (isPinned) "取消首页置顶" else "置顶到首页",
+          modifier = Modifier.size(14.dp),
+        )
+        Text(
+          text = if (isPinned) "已置顶" else "置顶",
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun BreadcrumbChip(
+  label: String,
+  isCurrent: Boolean,
+  onClick: () -> Unit,
+) {
+  Surface(
+    onClick = onClick,
+    enabled = !isCurrent,
+    shape = CircleShape,
+    color = if (isCurrent) {
+      MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+    } else {
+      MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+    },
+    contentColor = if (isCurrent) {
+      MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+      MaterialTheme.colorScheme.onSurfaceVariant
+    },
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+    )
+  }
+}
+
+private fun formatShortDuration(seconds: Int): String {
+  val safe = seconds.coerceAtLeast(0)
+  val h = safe / 3600
+  val m = (safe % 3600) / 60
+  val s = safe % 60
+  return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
+
+@Composable
 private fun NetworkBrowserContent(
   folders: List<NetworkFile>,
   videos: List<NetworkFile>,
   images: List<NetworkFile>,
+  playbackStateMap: Map<String, PlaybackStateEntity>,
   connectionId: Long,
   connectionName: String,
   isLoading: Boolean,
   uiSettings: UiSettings,
   isRefreshing: MutableState<Boolean>,
   error: String?,
+  searchQuery: String,
   onRefresh: suspend () -> Unit,
   onFolderClick: (NetworkFile) -> Unit,
   onVideoClick: (NetworkFile) -> Unit,
@@ -231,9 +487,8 @@ private fun NetworkBrowserContent(
   onMangaModeClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  // Load connection details
-  val dao = org.koin.compose.koinInject<NetworkConnectionDao>()
-  val repository = org.koin.compose.koinInject<NetworkRepository>()
+  val dao = koinInject<NetworkConnectionDao>()
+  val repository = koinInject<NetworkRepository>()
   var connection by remember { mutableStateOf<NetworkConnection?>(null) }
 
   LaunchedEffect(connectionId) {
@@ -245,7 +500,7 @@ private fun NetworkBrowserContent(
       Box(
         modifier = modifier
           .fillMaxSize()
-          .padding(bottom = 64.dp), // Account for bottom navigation bar
+          .padding(bottom = 64.dp),
         contentAlignment = Alignment.Center,
       ) {
         CircularProgressIndicator(
@@ -275,27 +530,21 @@ private fun NetworkBrowserContent(
       ) {
         EmptyState(
           icon = Icons.Filled.Folder,
-          title = "没有可浏览的文件",
-          message = "此目录中没有受支持的媒体或子文件夹",
+          title = if (searchQuery.isNotEmpty()) "未找到匹配项" else "没有可浏览的文件",
+          message = if (searchQuery.isNotEmpty()) "当前目录中没有包含「$searchQuery」的文件或文件夹" else "此目录中没有受支持的媒体或子文件夹",
         )
       }
     }
 
     else -> {
-      
       val networkListState = remember { LazyListState() }
 
-      // Check if at top of list to hide scrollbar during pull-to-refresh
       val isAtTop by remember {
         derivedStateOf {
           networkListState.firstVisibleItemIndex == 0 && networkListState.firstVisibleItemScrollOffset == 0
         }
       }
-
-      // Only show scrollbar if list has more than 20 items (folders + videos)
       val hasEnoughItems = (folders.size + videos.size + images.size) > 20
-
-      // Animate scrollbar alpha
       val scrollbarAlpha by animateFloatAsState(
         targetValue = if (isAtTop || !hasEnoughItems) 0f else 1f,
         animationSpec = tween(durationMillis = 200),
@@ -316,15 +565,14 @@ private fun NetworkBrowserContent(
             contentPadding = PaddingValues(
               start = 8.dp,
               end = 8.dp,
-              top = 8.dp,
-              bottom = navigationBarHeight + 12.dp
+              top = 4.dp,
+              bottom = navigationBarHeight + 12.dp,
             ),
           ) {
-            // Folders section
             if (folders.isNotEmpty()) {
               item {
                 Text(
-                  text = "文件夹",
+                  text = "文件夹 (${folders.size})",
                   style = MaterialTheme.typography.titleMedium,
                   color = MaterialTheme.colorScheme.primary,
                   modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
@@ -342,11 +590,10 @@ private fun NetworkBrowserContent(
               }
             }
 
-            // Videos section
             if (videos.isNotEmpty()) {
               item {
                 Text(
-                  text = "视频",
+                  text = "视频 (${videos.size})",
                   style = MaterialTheme.typography.titleMedium,
                   color = MaterialTheme.colorScheme.primary,
                   modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
@@ -356,18 +603,34 @@ private fun NetworkBrowserContent(
                 items = videos,
                 key = { it.path },
               ) { video ->
-                // Only show card if connection is loaded
                 connection?.let { conn ->
+                  val state = playbackStateMap[SmbMediaReference.mediaIdentifier(connectionId, video.path)]
+                  val totalSeconds = state?.let { it.lastPosition + it.timeRemaining } ?: 0
+                  val progress = if (state != null && totalSeconds > 0 && state.lastPosition > 0) {
+                    (state.lastPosition.toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
+                  } else {
+                    null
+                  }
+                  val isWatched = state != null && (state.hasBeenWatched || (progress != null && progress >= 0.92f))
+                  val watchedLabel = when {
+                    isWatched -> "已看"
+                    state != null && state.lastPosition >= 5 -> "看到 ${formatShortDuration(state.lastPosition)}"
+                    else -> null
+                  }
                   NetworkVideoCard(
                     file = video,
                     connection = conn,
                     uiSettings = uiSettings,
                     onClick = { onVideoClick(video) },
+                    progressPercentage = progress,
+                    isWatched = isWatched,
+                    watchedLabel = watchedLabel,
                     modifier = Modifier,
                   )
                 }
               }
             }
+
             if (images.isNotEmpty()) {
               item {
                 Row(
@@ -427,7 +690,7 @@ private fun NetworkBrowserContent(
                       Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(112.dp))
                     }
                   },
-                  modifier = Modifier.clickable { onImageClick(image) },
+                  modifier = Modifier.clickable(role = Role.Button) { onImageClick(image) },
                 )
               }
             }

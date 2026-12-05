@@ -2,6 +2,8 @@ package xyz.mpv.rex.kang.ui
 
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -9,6 +11,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,6 +40,7 @@ import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -47,6 +54,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -64,6 +72,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -71,6 +80,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -90,6 +100,7 @@ import xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader
 import xyz.mpv.rex.kang.catalog.ScanStatus
 import xyz.mpv.rex.kang.catalog.ShortsIndex
 import xyz.mpv.rex.kang.catalog.ShortsIndexRoot
+import xyz.mpv.rex.kang.catalog.friendlySmbImageError
 import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
 import xyz.mpv.rex.kang.catalog.normalizeRemotePath
 import xyz.mpv.rex.kang.catalog.shortsFavorites
@@ -157,6 +168,7 @@ private object HomeImageScanRunner {
 }
 
 private const val HOME_BANNER_GROUP_SIZE = 5
+private const val SHUFFLE_COOLDOWN_MS = 350L
 
 private fun isGeneratedThumbnailImage(name: String): Boolean {
   val base = name.substringBeforeLast('.', name)
@@ -171,9 +183,38 @@ internal class HomeBannerState {
   var isScanning by mutableStateOf(false)
   var shuffleSeed by mutableIntStateOf(1)
   var savedPage by mutableIntStateOf(-1)
+  var activePageLoading by mutableStateOf(false)
+  var lastShuffleAtMs by mutableLongStateOf(0L)
+  var statusHint by mutableStateOf<String?>(null)
+  var statusHintNonce by mutableIntStateOf(0)
   var onStartScan: () -> Unit = {}
 
-  fun shuffle() {
+  private fun showHint(message: String) {
+    statusHint = message
+    statusHintNonce++
+  }
+
+  fun clearHint() {
+    statusHint = null
+  }
+
+  /**
+   * Shuffles to a fresh 5-image group with explicit cooldown & loading feedback so rapid clicks
+   * never silently stall SMB loading without explaining why.
+   */
+  fun shuffle(nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
+    if (pool.size <= 1) {
+      showHint(if (isScanning) "正在扫描服务器图片，请稍候" else "当前图库图片不足，暂无法换一组")
+      return false
+    }
+
+    val elapsed = nowMs - lastShuffleAtMs
+    if (lastShuffleAtMs > 0L && elapsed < SHUFFLE_COOLDOWN_MS) {
+      showHint("点击太快啦，请稍等片刻再换一组")
+      return false
+    }
+
+    lastShuffleAtMs = nowMs
     shuffleSeed++
     savedPage = -1
     if (pool.size > HOME_BANNER_GROUP_SIZE) {
@@ -181,9 +222,17 @@ internal class HomeBannerState {
       val fresh = pool.filterNot { it.uri in previousUris }
       val candidates = if (fresh.size >= HOME_BANNER_GROUP_SIZE) fresh else pool
       deck = candidates.shuffled(Random(System.nanoTime() xor (shuffleSeed * 31_337L))).take(HOME_BANNER_GROUP_SIZE)
-    } else if (pool.size > 1) {
-      deck = pool.shuffled(Random(System.nanoTime() xor (shuffleSeed * 31_337L)))
+      clearHint()
+    } else {
+      val previousFirst = deck.firstOrNull()?.uri
+      var shuffled = pool.shuffled(Random(System.nanoTime() xor (shuffleSeed * 31_337L)))
+      if (shuffled.size > 1 && shuffled.first().uri == previousFirst) {
+        shuffled = shuffled.drop(1) + shuffled.first()
+      }
+      deck = shuffled
+      showHint("当前仅扫描到 ${pool.size} 张图片，已重新排序")
     }
+    return true
   }
 }
 
@@ -283,7 +332,7 @@ internal fun rememberHomeBannerState(
 internal fun KangHomeImageCarousel(
   state: HomeBannerState,
   connections: List<NetworkConnection>,
-  onOpenImage: (serverId: Long, path: String) -> Unit,
+  onOpenDeck: (items: List<KangImageItem>, initialIndex: Int) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val repository = koinInject<NetworkRepository>()
@@ -299,6 +348,14 @@ internal fun KangHomeImageCarousel(
   DisposableEffect(Unit) {
     onDispose {
       recording.reportPlayback(bannerFlightOwner, null)
+    }
+  }
+
+  // Auto-dismiss transient shuffle/loading feedback hint cleanly.
+  LaunchedEffect(state.statusHintNonce) {
+    if (state.statusHint != null) {
+      delay(2_200L)
+      state.clearHint()
     }
   }
 
@@ -409,7 +466,7 @@ internal fun KangHomeImageCarousel(
     state.savedPage = pagerState.settledPage
   }
 
-  val currentIndex = Math.floorMod(pagerState.settledPage, deck.size)
+  val currentIndex = Math.floorMod(pagerState.currentPage, deck.size)
   val currentImage = deck[currentIndex]
 
   LaunchedEffect(currentImage.uri, flightClock != null) {
@@ -433,16 +490,19 @@ internal fun KangHomeImageCarousel(
   ) {
     HorizontalPager(
       state = pagerState,
+      key = { page -> "${state.shuffleSeed}:$page" },
       beyondViewportPageCount = 1,
       modifier = Modifier
         .fillMaxSize()
         .clip(bannerShape),
     ) { page ->
-      val item = deck[Math.floorMod(page, deck.size)]
+      val deckIdx = Math.floorMod(page, deck.size)
+      val item = deck[deckIdx]
       val connection = connectionMap[item.serverId]
+      val isActivePage = page == pagerState.currentPage
       val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
-      val scale = 1f - (pageOffset.coerceIn(0f, 1f) * 0.04f)
-      val alpha = 1f - (pageOffset.coerceIn(0f, 1f) * 0.18f)
+      val scale = 1f - (pageOffset.coerceIn(0f, 1f) * 0.06f)
+      val alpha = 1f - (pageOffset.coerceIn(0f, 1f) * 0.22f)
 
       Box(
         modifier = Modifier
@@ -453,7 +513,8 @@ internal fun KangHomeImageCarousel(
             this.alpha = alpha
           }
           .clickable(role = Role.Button) {
-            onOpenImage(item.serverId, item.path)
+            val viewerItems = deck.map { KangImageItem(it.serverId, it.path) }
+            onOpenDeck(viewerItems, deckIdx)
           },
       ) {
         if (connection != null) {
@@ -461,11 +522,25 @@ internal fun KangHomeImageCarousel(
             connection = connection,
             image = item,
             repository = repository,
+            isActivePage = isActivePage,
+            onLoadingChanged = { loading ->
+              if (isActivePage) state.activePageLoading = loading
+            },
             modifier = Modifier.fillMaxSize(),
           )
         } else {
-          Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+          ) {
             Icon(Icons.Default.BrokenImage, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+              "所属服务器未连接或已移除",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(top = 6.dp),
+            )
           }
         }
       }
@@ -540,6 +615,34 @@ internal fun KangHomeImageCarousel(
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             state.shuffle()
           },
+        )
+      }
+    }
+
+    // Inline feedback pill explaining cooldown, loading guard, or small-pool notices.
+    AnimatedVisibility(
+      visible = state.statusHint != null,
+      enter = fadeIn(tween(160)) + slideInVertically(tween(180)) { -it / 2 },
+      exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { -it / 2 },
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .padding(top = 50.dp, start = 20.dp, end = 20.dp),
+    ) {
+      val hint = state.statusHint.orEmpty()
+      Box(
+        modifier = Modifier
+          .clip(CircleShape)
+          .background(Color.Black.copy(alpha = 0.72f))
+          .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+          .padding(horizontal = 12.dp, vertical = 5.dp),
+      ) {
+        Text(
+          text = hint,
+          color = Color.White,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Medium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
     }
@@ -641,29 +744,50 @@ private fun BannerImageCanvas(
   connection: NetworkConnection,
   image: HomeBannerImage,
   repository: NetworkRepository,
+  isActivePage: Boolean,
+  onLoadingChanged: (Boolean) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val cache = koinInject<MemoryThumbnailLoader>()
+  var retry by remember(connection.id, image.path) { mutableIntStateOf(0) }
   val key = "banner:${connection.id}:1024:${image.lastModified}:${image.path}"
-  // Synchronous cache read prevents any 1-frame spinner flicker when scrolling back to the top.
-  val cached = remember(key) { cache.get(key) }
-  val result by produceState<Result<Bitmap>?>(cached?.let { Result.success(it) }, key) {
-    if (value != null) return@produceState
-    cache.get(key)?.let {
-      value = Result.success(it)
-      return@produceState
+  // Bind state directly to (key, retry) so changing deck/page IMMEDIATELY clears any previous image's bitmap,
+  // while synchronously reading the in-memory cache to avoid spinner flicker on scroll return.
+  var result by remember(key, retry) {
+    mutableStateOf<Result<Bitmap>?>(if (retry == 0) cache.get(key)?.let { Result.success(it) } else null)
+  }
+  LaunchedEffect(key, retry, isActivePage) {
+    if (result?.isSuccess == true) return@LaunchedEffect
+    if (retry == 0) {
+      cache.get(key)?.let {
+        result = Result.success(it)
+        return@LaunchedEffect
+      }
     }
+    // Slight stagger for off-screen neighbor pages so rapid shuffling doesn't saturate SMB permits.
+    if (!isActivePage) {
+      delay(160L)
+    }
+    result = null
     try {
       val bitmap = loadSmbImageBitmap(repository, connection, image.path, 1024)
       cache.put(key, bitmap)
-      value = Result.success(bitmap)
+      result = Result.success(bitmap)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      value = Result.failure(e)
+      result = Result.failure(e)
     }
   }
   val bitmap = result?.getOrNull()
+  val error = result?.exceptionOrNull()
+
+  LaunchedEffect(isActivePage, result == null) {
+    if (isActivePage) {
+      onLoadingChanged(result == null)
+    }
+  }
+
   Box(
     modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)),
     contentAlignment = Alignment.Center,
@@ -692,11 +816,41 @@ private fun BannerImageCanvas(
         modifier = Modifier.size(26.dp),
         strokeWidth = 2.4.dp,
       )
-      else -> Icon(
-        Icons.Default.BrokenImage,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+      else -> Column(
+        modifier = Modifier.padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          Icons.Default.BrokenImage,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(24.dp),
+        )
+        Text(
+          text = friendlySmbImageError(error),
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Surface(
+          onClick = { retry++ },
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+          contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+            Text("重试", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+          }
+        }
+      }
     }
   }
 }

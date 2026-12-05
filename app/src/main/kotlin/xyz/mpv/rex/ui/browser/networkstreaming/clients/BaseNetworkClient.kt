@@ -23,6 +23,10 @@ abstract class BaseNetworkClient(override val connection: NetworkConnection) : N
     protected abstract suspend fun performGetFileUri(path: String): Uri
     protected abstract suspend fun performGetFileSize(path: String): Long
 
+    protected open suspend fun performWriteFile(path: String, bytes: ByteArray) {
+        throw UnsupportedOperationException("当前协议暂不支持写入同步文件")
+    }
+
     override suspend fun connect(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching { performConnect() }
     }
@@ -52,6 +56,11 @@ abstract class BaseNetworkClient(override val connection: NetworkConnection) : N
     override suspend fun getFileSize(path: String): Result<Long> = withContext(Dispatchers.IO) {
         if (!isConnected()) return@withContext Result.failure(Exception("Not connected"))
         runCatching { performGetFileSize(path) }
+    }
+
+    override suspend fun writeFile(path: String, bytes: ByteArray): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isConnected()) return@withContext Result.failure(Exception("Not connected"))
+        runCatching { performWriteFile(path, bytes) }
     }
 
     /**

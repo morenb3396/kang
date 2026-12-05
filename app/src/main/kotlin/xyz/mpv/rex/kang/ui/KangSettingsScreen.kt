@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Card
@@ -64,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import xyz.mpv.rex.kang.recording.FlightRecording
+import xyz.mpv.rex.kang.sync.KangSmbSyncSettingsContent
+import xyz.mpv.rex.kang.update.KangUpdateSettingsContent
 import xyz.mpv.rex.preferences.PrivacyPreferences
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.database.dao.NetworkConnectionDao
@@ -191,6 +195,9 @@ fun KangSettingsScreen(onBack: (() -> Unit)? = null) {
     SettingsCard(Icons.Outlined.VideoLibrary, "shorts 目录") {
       KangShortsDirectorySettings(networkRepository)
     }
+    SettingsCard(Icons.Default.Sync, "跨设备配置同步") {
+      KangSmbSyncSettingsContent(networkRepository)
+    }
     SettingsCard(Icons.Default.Storage, "服务器配置") {
       Text(
         "导出文件不包含任何密码；导入后需要为每个服务器重新填写密码。",
@@ -209,6 +216,9 @@ fun KangSettingsScreen(onBack: (() -> Unit)? = null) {
           modifier = Modifier.weight(1f),
         ) { Text("导入 JSON", fontWeight = FontWeight.SemiBold) }
       }
+    }
+    SettingsCard(Icons.Default.SystemUpdate, "检查更新") {
+      KangUpdateSettingsContent()
     }
     SettingsCard(Icons.Default.Info, "关于 kang") {
       Text(

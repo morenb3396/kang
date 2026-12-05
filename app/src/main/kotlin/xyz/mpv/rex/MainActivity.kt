@@ -54,6 +54,8 @@ import xyz.mpv.rex.ui.browser.MainScreen
 import xyz.mpv.rex.ui.theme.DarkMode
 import xyz.mpv.rex.ui.theme.MpvexTheme
 import xyz.mpv.rex.kang.recording.FlightClockOverlay
+import xyz.mpv.rex.kang.sync.KangSmbSyncHost
+import xyz.mpv.rex.kang.update.KangUpdateHost
 import xyz.mpv.rex.ui.utils.LocalBackStack
 import xyz.mpv.rex.ui.utils.navigateBack
 import xyz.mpv.rex.utils.permission.PermissionUtils
@@ -251,6 +253,8 @@ class MainActivity : FragmentActivity() {
             Box(Modifier.fillMaxSize()) {
               Navigator()
               FlightClockOverlay()
+              KangUpdateHost()
+              KangSmbSyncHost()
             }
           }
         }

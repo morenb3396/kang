@@ -45,4 +45,10 @@ interface NetworkClient {
    * Get file size in bytes
    */
   suspend fun getFileSize(path: String): Result<Long>
+
+  /**
+   * Write (create or overwrite) a small configuration file on the remote share.
+   */
+  suspend fun writeFile(path: String, bytes: ByteArray): Result<Unit> =
+    Result.failure(UnsupportedOperationException("当前协议暂不支持写入同步文件"))
 }
