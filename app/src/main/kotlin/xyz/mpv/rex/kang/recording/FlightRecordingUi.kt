@@ -24,6 +24,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -106,6 +108,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -135,6 +138,8 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
+private enum class FlightHeroVisual { Idle, Running, Confirming, Saving, Failed, Landed }
+
 @Composable
 internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
   val recording = koinInject<FlightRecording>()
@@ -143,6 +148,8 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
   val haptic = LocalHapticFeedback.current
   val ready = keepHistory && clock == null
   val active = clock != null
+  val saving = clock?.saving == true
+  val saveFailed = clock?.saveFailed == true
 
   var launchTrigger by remember { mutableIntStateOf(0) }
   val launchProgress = remember { Animatable(0f) }
@@ -157,28 +164,73 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
     }
   }
 
+  // Brief celebratory "已降落" state when an active flight finishes saving.
+  var hadSavingClock by remember { mutableStateOf(false) }
+  var justLanded by remember { mutableStateOf(false) }
+  val landBurst = remember { Animatable(0f) }
+  LaunchedEffect(clock?.saving, clock == null) {
+    if (clock?.saving == true) {
+      hadSavingClock = true
+    } else if (clock == null && hadSavingClock) {
+      hadSavingClock = false
+      justLanded = true
+      landBurst.snapTo(0f)
+      landBurst.animateTo(1f, animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing))
+      delay(620)
+      justLanded = false
+      landBurst.snapTo(0f)
+    } else if (clock == null) {
+      hadSavingClock = false
+    }
+  }
+
   var now by remember(clock?.elapsedStart) { mutableStateOf(SystemClock.elapsedRealtime()) }
-  LaunchedEffect(clock?.elapsedStart, clock?.pausedMs) {
+  LaunchedEffect(clock?.elapsedStart, clock?.pausedMs, clock?.confirmUntil) {
     val activeClock = clock ?: return@LaunchedEffect
     while (activeClock.pausedMs == null) {
       now = SystemClock.elapsedRealtime()
-      delay(250)
+      delay(if (activeClock.confirmUntil != null) 40L else 200L)
     }
   }
   val elapsed = clock?.let { it.pausedMs ?: (now - it.elapsedStart).coerceAtLeast(0) } ?: 0L
+  val confirmLeftMs = clock?.confirmUntil?.let { (it - now).coerceAtLeast(0L) }
+  val confirmRemaining = confirmLeftMs?.let { ((it.coerceAtLeast(1L) + 999L) / 1000L) }
+  val confirmFraction = confirmLeftMs?.let { (it / 3_000f).coerceIn(0f, 1f) } ?: 0f
 
+  val heroVisual = when {
+    saving -> FlightHeroVisual.Saving
+    saveFailed -> FlightHeroVisual.Failed
+    confirmRemaining != null -> FlightHeroVisual.Confirming
+    active -> FlightHeroVisual.Running
+    justLanded -> FlightHeroVisual.Landed
+    else -> FlightHeroVisual.Idle
+  }
+
+  // Spring pop on the icon badge whenever entering Confirming or Landed.
+  val badgePop = remember { Animatable(1f) }
+  LaunchedEffect(heroVisual) {
+    if (heroVisual == FlightHeroVisual.Confirming || heroVisual == FlightHeroVisual.Landed) {
+      badgePop.snapTo(0.86f)
+      badgePop.animateTo(
+        targetValue = 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+      )
+    }
+  }
+
+  val clickableEnabled = ready || (active && !saving)
   val cardInteraction = remember { MutableInteractionSource() }
   val cardPressed by cardInteraction.collectIsPressedAsState()
   val cardScale by animateFloatAsState(
-    targetValue = if (cardPressed && ready) 0.98f else 1f,
+    targetValue = if (cardPressed && clickableEnabled) 0.972f else 1f,
     animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
     label = "flightHeroScale",
   )
 
   val pulseTransition = rememberInfiniteTransition(label = "flightHeroPulse")
   val cruiseFloat by pulseTransition.animateFloat(
-    initialValue = -2.5f,
-    targetValue = 2.5f,
+    initialValue = -2.4f,
+    targetValue = 2.4f,
     animationSpec = infiniteRepeatable(
       animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
       repeatMode = RepeatMode.Reverse,
@@ -196,19 +248,38 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
   )
 
   val badgeContainer by animateColorAsState(
-    targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
-    animationSpec = tween(durationMillis = 280),
+    targetValue = when (heroVisual) {
+      FlightHeroVisual.Confirming -> MaterialTheme.colorScheme.tertiary
+      FlightHeroVisual.Failed -> MaterialTheme.colorScheme.error
+      FlightHeroVisual.Running, FlightHeroVisual.Saving, FlightHeroVisual.Landed -> MaterialTheme.colorScheme.primary
+      FlightHeroVisual.Idle -> MaterialTheme.colorScheme.primaryContainer
+    },
+    animationSpec = tween(durationMillis = 260),
     label = "flightBadgeContainer",
   )
   val badgeTint by animateColorAsState(
-    targetValue = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
-    animationSpec = tween(durationMillis = 280),
+    targetValue = when (heroVisual) {
+      FlightHeroVisual.Confirming -> MaterialTheme.colorScheme.onTertiary
+      FlightHeroVisual.Failed -> MaterialTheme.colorScheme.onError
+      FlightHeroVisual.Running, FlightHeroVisual.Saving, FlightHeroVisual.Landed -> MaterialTheme.colorScheme.onPrimary
+      FlightHeroVisual.Idle -> MaterialTheme.colorScheme.onPrimaryContainer
+    },
+    animationSpec = tween(durationMillis = 260),
     label = "flightBadgeTint",
+  )
+  val accentColor by animateColorAsState(
+    targetValue = when (heroVisual) {
+      FlightHeroVisual.Confirming -> MaterialTheme.colorScheme.tertiary
+      FlightHeroVisual.Failed -> MaterialTheme.colorScheme.error
+      else -> MaterialTheme.colorScheme.primary
+    },
+    animationSpec = tween(durationMillis = 240),
+    label = "flightHeroAccent",
   )
 
   val density = LocalDensity.current
-  val primaryColor = MaterialTheme.colorScheme.primary
   val p = launchProgress.value
+  val lb = landBurst.value
 
   Box(
     Modifier
@@ -229,21 +300,34 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
           .fillMaxWidth()
           .heightIn(min = 96.dp)
           .clickable(
-            enabled = ready,
+            enabled = clickableEnabled,
             interactionSource = cardInteraction,
             indication = null,
             role = Role.Button,
           ) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            launchTrigger++
-            recording.start()
+            if (ready) {
+              justLanded = false
+              haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+              launchTrigger++
+              recording.start()
+            } else if (active && !saving) {
+              haptic.performHapticFeedback(
+                if (heroVisual == FlightHeroVisual.Confirming) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
+              )
+              recording.tapClock()
+            }
           }
           .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
       ) {
         Box(
-          modifier = Modifier.size(56.dp),
+          modifier = Modifier
+            .size(58.dp)
+            .graphicsLayer {
+              scaleX = badgePop.value
+              scaleY = badgePop.value
+            },
           contentAlignment = Alignment.Center,
         ) {
           Canvas(modifier = Modifier.fillMaxSize()) {
@@ -251,24 +335,53 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
             if (p > 0f && p < 1f) {
               val wave1 = (p / 0.75f).coerceIn(0f, 1f)
               drawCircle(
-                color = primaryColor.copy(alpha = (1f - wave1) * 0.42f),
-                radius = size.minDimension * (0.48f + wave1 * 0.58f),
+                color = accentColor.copy(alpha = (1f - wave1) * 0.42f),
+                radius = size.minDimension * (0.48f + wave1 * 0.56f),
                 center = center,
                 style = Stroke(width = 2.5.dp.toPx()),
               )
               if (p > 0.16f) {
                 val wave2 = ((p - 0.16f) / 0.78f).coerceIn(0f, 1f)
                 drawCircle(
-                  color = primaryColor.copy(alpha = (1f - wave2) * 0.28f),
-                  radius = size.minDimension * (0.48f + wave2 * 0.72f),
+                  color = accentColor.copy(alpha = (1f - wave2) * 0.28f),
+                  radius = size.minDimension * (0.48f + wave2 * 0.70f),
                   center = center,
                   style = Stroke(width = 1.8.dp.toPx()),
                 )
               }
-            } else if (active) {
+            } else if (lb > 0f && lb < 1f) {
               drawCircle(
-                color = primaryColor.copy(alpha = activeDotAlpha * 0.18f),
-                radius = size.minDimension * (0.52f + activeDotAlpha * 0.08f),
+                color = accentColor.copy(alpha = (1f - lb) * 0.46f),
+                radius = size.minDimension * (0.46f + lb * 0.48f),
+                center = center,
+                style = Stroke(width = 2.6.dp.toPx()),
+              )
+            } else if (heroVisual == FlightHeroVisual.Confirming) {
+              val stroke = 2.8.dp.toPx()
+              val insetPx = stroke / 2f
+              val arcSize = Size(size.width - stroke, size.height - stroke)
+              drawArc(
+                color = accentColor.copy(alpha = 0.20f),
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = Offset(insetPx, insetPx),
+                size = arcSize,
+                style = Stroke(width = stroke, cap = StrokeCap.Round),
+              )
+              drawArc(
+                color = accentColor,
+                startAngle = -90f,
+                sweepAngle = 360f * confirmFraction,
+                useCenter = false,
+                topLeft = Offset(insetPx, insetPx),
+                size = arcSize,
+                style = Stroke(width = stroke, cap = StrokeCap.Round),
+              )
+            } else if (heroVisual == FlightHeroVisual.Running) {
+              drawCircle(
+                color = accentColor.copy(alpha = activeDotAlpha * 0.18f),
+                radius = size.minDimension * (0.50f + activeDotAlpha * 0.08f),
                 center = center,
               )
             }
@@ -276,7 +389,7 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
 
           Box(
             Modifier
-              .size(52.dp)
+              .size(50.dp)
               .clip(CircleShape)
               .background(badgeContainer),
             contentAlignment = Alignment.Center,
@@ -296,7 +409,7 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
             }
             val planeDyPx = with(density) {
               when {
-                p == 0f -> if (active) cruiseFloat.dp.toPx() else 0f
+                p == 0f -> if (heroVisual == FlightHeroVisual.Running) cruiseFloat.dp.toPx() else 0f
                 p < 0.60f -> {
                   val t = FastOutLinearInEasing.transform(p / 0.60f)
                   (-t * 42f).dp.toPx()
@@ -316,7 +429,7 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
             }
             val planeRotation = when {
               p > 0f && p < 0.60f -> 42f
-              active -> 45f
+              heroVisual == FlightHeroVisual.Running -> 45f
               else -> 32f
             }
             val planeScale = if (p > 0f && p < 0.60f) 1f + (p / 0.60f) * 0.18f else 1f
@@ -336,77 +449,201 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
               }
             }
 
-            Icon(
-              Icons.Default.Flight,
-              contentDescription = null,
-              tint = badgeTint,
-              modifier = Modifier
-                .size(26.dp)
-                .graphicsLayer {
-                  translationX = planeDxPx
-                  translationY = planeDyPx
-                  rotationZ = planeRotation
-                  alpha = planeAlpha
-                  scaleX = planeScale
-                  scaleY = planeScale
-                },
-            )
+            AnimatedContent(
+              targetState = heroVisual,
+              transitionSpec = {
+                (fadeIn(tween(180)) + scaleIn(initialScale = 0.72f, animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f))) togetherWith
+                  (fadeOut(tween(120)) + scaleOut(targetScale = 0.78f, animationSpec = tween(120)))
+              },
+              label = "flightHeroIcon",
+            ) { visual ->
+              when (visual) {
+                FlightHeroVisual.Saving -> {
+                  CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.4.dp,
+                    color = badgeTint,
+                  )
+                }
+                FlightHeroVisual.Failed -> {
+                  Icon(Icons.Default.Refresh, contentDescription = null, tint = badgeTint, modifier = Modifier.size(24.dp))
+                }
+                FlightHeroVisual.Confirming, FlightHeroVisual.Landed -> {
+                  Icon(Icons.Default.Check, contentDescription = null, tint = badgeTint, modifier = Modifier.size(26.dp))
+                }
+                FlightHeroVisual.Idle, FlightHeroVisual.Running -> {
+                  Icon(
+                    Icons.Default.Flight,
+                    contentDescription = null,
+                    tint = badgeTint,
+                    modifier = Modifier
+                      .size(25.dp)
+                      .graphicsLayer {
+                        translationX = planeDxPx
+                        translationY = planeDyPx
+                        rotationZ = planeRotation
+                        alpha = planeAlpha
+                        scaleX = planeScale
+                        scaleY = planeScale
+                      },
+                  )
+                }
+              }
+            }
           }
         }
 
         AnimatedContent(
-          targetState = active,
+          targetState = heroVisual,
           modifier = Modifier.weight(1f),
           transitionSpec = {
-            (fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = tween(220))) togetherWith
-              (fadeOut(tween(150)) + scaleOut(targetScale = 0.96f, animationSpec = tween(150)))
+            (fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 4 }) togetherWith
+              (fadeOut(tween(140)) + slideOutVertically(tween(160)) { -it / 4 })
           },
           label = "flightHeroText",
-        ) { isTiming ->
-          if (isTiming) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Box(
-                  Modifier
-                    .size(8.dp)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = activeDotAlpha), CircleShape),
-                )
+        ) { visual ->
+          when (visual) {
+            FlightHeroVisual.Confirming -> {
+              Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    "再点结束",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    maxLines = 1,
+                  )
+                  Surface(
+                    shape = CircleShape,
+                    color = accentColor.copy(alpha = 0.16f),
+                  ) {
+                    Text(
+                      "${confirmRemaining ?: 1}s",
+                      style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                      fontWeight = FontWeight.Bold,
+                      color = accentColor,
+                      modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                  }
+                }
                 Text(
-                  "起飞计时中",
+                  "已用时 ${flightTime(elapsed)}",
+                  style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                )
+              }
+            }
+
+            FlightHeroVisual.Running -> {
+              Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                  Box(
+                    Modifier
+                      .size(8.dp)
+                      .background(accentColor.copy(alpha = activeDotAlpha), CircleShape),
+                  )
+                  Text(
+                    "起飞中",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                  )
+                  Text(
+                    flightTime(elapsed),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = accentColor,
+                    maxLines = 1,
+                  )
+                }
+                Text(
+                  "连点两次结束",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                )
+              }
+            }
+
+            FlightHeroVisual.Saving -> {
+              Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                  "保存中…",
                   style = MaterialTheme.typography.titleLarge,
                   fontWeight = FontWeight.Bold,
                   color = MaterialTheme.colorScheme.onSurface,
                   maxLines = 1,
                 )
+                Text(
+                  "正在保存记录",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                )
               }
-              Text(
-                "已用时 ${flightTime(elapsed)} · 侧边方块可随时结束",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
             }
-          } else {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-              Text(
-                "开始起飞",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (ready) 1f else 0.5f),
-                maxLines = 1,
-              )
-              Text(
-                if (keepHistory) "点击开始记录本次观看与用时" else "开启观看历史后可使用",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
+
+            FlightHeroVisual.Failed -> {
+              Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                  "保存失败",
+                  style = MaterialTheme.typography.titleLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = accentColor,
+                  maxLines = 1,
+                )
+                Text(
+                  "点击重试",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = accentColor,
+                  maxLines = 1,
+                )
+              }
+            }
+
+            FlightHeroVisual.Landed -> {
+              Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                  "已降落",
+                  style = MaterialTheme.typography.titleLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = accentColor,
+                  maxLines = 1,
+                )
+                Text(
+                  "本次记录已保存",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                )
+              }
+            }
+
+            FlightHeroVisual.Idle -> {
+              Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                  "开始起飞",
+                  style = MaterialTheme.typography.titleLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (ready) 1f else 0.5f),
+                  maxLines = 1,
+                )
+                Text(
+                  if (keepHistory) "点击记录本次观影" else "请先开启观看历史",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
             }
           }
         }
@@ -484,19 +721,19 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
     else -> FlightClockVisual.Expanded
   }
   val description = when (visualMode) {
-    FlightClockVisual.Saving -> "正在保存"
-    FlightClockVisual.Failed -> "保存失败，点击重试"
-    FlightClockVisual.Confirming -> "我已起飞，${remaining}秒内确认"
+    FlightClockVisual.Saving -> "保存中"
+    FlightClockVisual.Failed -> "点击重试"
+    FlightClockVisual.Confirming -> "再点结束"
     FlightClockVisual.Folded -> "展开计时"
-    FlightClockVisual.Expanded -> "计时 ${flightTime(elapsed)}，点击准备结束"
+    FlightClockVisual.Expanded -> "已用时 ${flightTime(elapsed)}"
   }
 
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
   val pressScale by animateFloatAsState(
     targetValue = when {
-      pressed -> 0.89f
-      isDragging -> 1.07f
+      pressed -> 0.88f
+      isDragging -> 1.08f
       else -> 1f
     },
     animationSpec = spring(
@@ -506,27 +743,50 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
     label = "flightClockScale",
   )
 
+  val modePop = remember { Animatable(1f) }
+  LaunchedEffect(visualMode) {
+    if (visualMode == FlightClockVisual.Confirming || visualMode == FlightClockVisual.Expanded) {
+      modePop.snapTo(0.88f)
+      modePop.animateTo(
+        targetValue = 1f,
+        animationSpec = spring(
+          dampingRatio = Spring.DampingRatioMediumBouncy,
+          stiffness = Spring.StiffnessMedium,
+        ),
+      )
+    }
+  }
+
   val targetBoxSizeDp = when (visualMode) {
-    FlightClockVisual.Folded -> 50.dp
-    FlightClockVisual.Expanded -> 58.dp
-    FlightClockVisual.Confirming -> 64.dp
-    FlightClockVisual.Saving, FlightClockVisual.Failed -> 60.dp
+    FlightClockVisual.Folded -> 48.dp
+    FlightClockVisual.Expanded -> 64.dp
+    FlightClockVisual.Confirming -> 68.dp
+    FlightClockVisual.Saving, FlightClockVisual.Failed -> 62.dp
   }
   val boxSizeDp by animateDpAsState(
     targetValue = targetBoxSizeDp,
-    animationSpec = spring(dampingRatio = 0.74f, stiffness = 380f),
+    animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
     label = "flightClockSize",
   )
 
   val breathTransition = rememberInfiniteTransition(label = "flightClockBreath")
   val breathAlpha by breathTransition.animateFloat(
-    initialValue = 0.52f,
+    initialValue = 0.48f,
     targetValue = 1f,
     animationSpec = infiniteRepeatable(
-      animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
+      animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
       repeatMode = RepeatMode.Reverse,
     ),
     label = "flightClockBreathAlpha",
+  )
+  val planeHoverDy by breathTransition.animateFloat(
+    initialValue = -1.4f,
+    targetValue = 1.4f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 1350, easing = FastOutSlowInEasing),
+      repeatMode = RepeatMode.Reverse,
+    ),
+    label = "flightClockPlaneHover",
   )
 
   BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().clipToBounds()) {
@@ -571,14 +831,23 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
     }
 
     val outerCorner by animateDpAsState(
-      targetValue = if (folded) 10.dp else 18.dp,
-      animationSpec = spring(stiffness = Spring.StiffnessMedium),
+      targetValue = when (visualMode) {
+        FlightClockVisual.Folded -> 10.dp
+        FlightClockVisual.Confirming -> 22.dp
+        else -> 20.dp
+      },
+      animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMedium),
       label = "flightOuterCorner",
     )
+    val innerCorner by animateDpAsState(
+      targetValue = if (visualMode == FlightClockVisual.Confirming) 22.dp else 20.dp,
+      animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMedium),
+      label = "flightInnerCorner",
+    )
     val boxShape = if (onEnd) {
-      RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp, topEnd = outerCorner, bottomEnd = outerCorner)
+      RoundedCornerShape(topStart = innerCorner, bottomStart = innerCorner, topEnd = outerCorner, bottomEnd = outerCorner)
     } else {
-      RoundedCornerShape(topStart = outerCorner, bottomStart = outerCorner, topEnd = 18.dp, bottomEnd = 18.dp)
+      RoundedCornerShape(topStart = outerCorner, bottomStart = outerCorner, topEnd = innerCorner, bottomEnd = innerCorner)
     }
 
     val accentColor by animateColorAsState(
@@ -612,8 +881,9 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
         modifier = Modifier
           .size(boxSizeDp)
           .graphicsLayer {
-            scaleX = pressScale
-            scaleY = pressScale
+            val totalScale = pressScale * modePop.value
+            scaleX = totalScale
+            scaleY = totalScale
           }
           .pointerInput(state.elapsedStart, width, height, top, bottom) {
             detectDragGestures(
@@ -661,9 +931,13 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
       ) {
         if (visualMode == FlightClockVisual.Confirming) {
           Canvas(Modifier.fillMaxSize().padding(3.dp)) {
-            val stroke = 2.5.dp.toPx()
+            val stroke = 2.8.dp.toPx()
             val insetPx = stroke / 2f
             val arcSize = Size(size.width - stroke, size.height - stroke)
+            drawCircle(
+              color = accentColor.copy(alpha = 0.08f * breathAlpha),
+              radius = size.minDimension * 0.44f,
+            )
             drawArc(
               color = accentColor.copy(alpha = 0.18f),
               startAngle = -90f,
@@ -689,8 +963,10 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
           targetState = visualMode,
           modifier = Modifier.fillMaxSize(),
           transitionSpec = {
-            (fadeIn(tween(180)) + scaleIn(initialScale = 0.84f, animationSpec = tween(180))) togetherWith
-              (fadeOut(tween(130)) + scaleOut(targetScale = 0.84f, animationSpec = tween(130)))
+            (fadeIn(tween(180)) + scaleIn(
+              initialScale = 0.80f,
+              animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+            )) togetherWith (fadeOut(tween(120)) + scaleOut(targetScale = 0.84f, animationSpec = tween(120)))
           },
           label = "flightClockContent",
         ) { mode ->
@@ -707,7 +983,10 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
                     Modifier.align(Alignment.CenterEnd).padding(end = 5.dp)
                   })
                     .size(18.dp)
-                    .graphicsLayer { rotationZ = if (onEnd) -45f else 45f },
+                    .graphicsLayer {
+                      rotationZ = if (onEnd) -45f else 45f
+                      translationY = planeHoverDy
+                    },
                 )
               }
 
@@ -725,8 +1004,11 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
                   Text(
                     "保存",
                     color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
+                    softWrap = false,
                   )
                 }
               }
@@ -741,9 +1023,11 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
                   Text(
                     "重试",
                     color = accentColor,
-                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
+                    softWrap = false,
                   )
                 }
               }
@@ -754,13 +1038,15 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
                   horizontalAlignment = Alignment.CenterHorizontally,
                   verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                  Icon(Icons.Default.Check, null, tint = accentColor, modifier = Modifier.size(20.dp))
+                  Icon(Icons.Default.Check, null, tint = accentColor, modifier = Modifier.size(21.dp))
                   Text(
-                    "确认 ${remaining ?: 1}",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.labelSmall,
+                    "结束",
+                    color = accentColor,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
+                    softWrap = false,
                   )
                 }
               }
@@ -769,7 +1055,7 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
                 Column(
                   Modifier.align(Alignment.Center),
                   horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                  verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                   Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -786,15 +1072,23 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
                       tint = accentColor,
                       modifier = Modifier
                         .size(17.dp)
-                        .graphicsLayer { rotationZ = 45f },
+                        .graphicsLayer {
+                          rotationZ = 45f
+                          translationY = planeHoverDy
+                        },
                     )
                   }
                   Text(
                     flightTime(elapsed),
                     color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                      fontSize = 11.sp,
+                      lineHeight = 13.sp,
+                      fontFeatureSettings = "tnum",
+                    ),
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
+                    softWrap = false,
                   )
                 }
               }
