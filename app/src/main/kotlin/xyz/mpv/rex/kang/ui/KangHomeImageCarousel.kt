@@ -535,12 +535,21 @@ internal fun KangHomeImageCarousel(
     }
 
     val shuffleSpin = remember { Animatable(0f) }
+    var lastAnimatedSeed by remember { mutableIntStateOf(state.shuffleSeed) }
     LaunchedEffect(state.shuffleSeed) {
-      if (state.shuffleSeed > 1) {
-        shuffleSpin.snapTo(0f)
+      if (state.shuffleSeed != lastAnimatedSeed) {
+        lastAnimatedSeed = state.shuffleSeed
+        val dir = if (state.lastSpinDirection >= 0) 1f else -1f
+        val startAngle = shuffleSpin.value % 360f
+        shuffleSpin.snapTo(startAngle)
+        val targetAngle = if (dir > 0f) {
+          if (startAngle >= 0f) 360f else 0f
+        } else {
+          if (startAngle <= 0f) -360f else 0f
+        }
         shuffleSpin.animateTo(
-          targetValue = 180f * state.lastSpinDirection,
-          animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+          targetValue = targetAngle,
+          animationSpec = spring(dampingRatio = 0.78f, stiffness = 240f),
         )
         shuffleSpin.snapTo(0f)
       }
