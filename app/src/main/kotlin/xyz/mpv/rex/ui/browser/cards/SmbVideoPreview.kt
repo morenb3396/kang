@@ -19,16 +19,18 @@ import androidx.compose.ui.layout.ContentScale
 import org.koin.compose.koinInject
 import xyz.mpv.rex.domain.network.NetworkFile
 import xyz.mpv.rex.domain.thumbnail.ThumbnailRepository
+import xyz.mpv.rex.kang.catalog.LocalThumbnailPageToken
 import xyz.mpv.rex.repository.NetworkRepository
 
 @Composable
 internal fun SmbVideoPreview(serverId: Long, file: NetworkFile, modifier: Modifier = Modifier) {
   val servers = koinInject<NetworkRepository>()
   val thumbnails = koinInject<ThumbnailRepository>()
-  val bitmap by produceState<Bitmap?>(null, serverId, file) {
+  val pageToken = LocalThumbnailPageToken.current
+  val bitmap by produceState<Bitmap?>(null, serverId, file, pageToken) {
     value = thumbnails.getThumbnailViaProxyFromMemory(serverId, file.path, 512)
       ?: servers.getConnectionById(serverId)?.let {
-        thumbnails.getThumbnailViaProxy(file.path, file.name, file.size, it, 512)
+        thumbnails.getThumbnailViaProxy(file.path, file.name, file.size, it, 512, pageToken = pageToken)
       }
   }
   Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {

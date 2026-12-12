@@ -257,6 +257,40 @@ class SmbClient(connection: NetworkConnection) : BaseNetworkClient(connection) {
         }
     }
 
+    /**
+     * Reads up to [length] bytes starting at [offset] on the persistent share without closing
+     * the shared [diskShare], avoiding SMBJ TreeConnect races with other operations.
+     */
+    suspend fun readRange(path: String, offset: Long, length: Int): ByteArray {
+        if (length <= 0 || offset < 0L) return ByteArray(0)
+        return executeWithRetry {
+            val share = diskShare?.takeIf { it.isConnected }
+                ?: throw java.net.SocketException("Share is null or disconnected")
+            val smbPath = path.trim('/').replace('/', '\\')
+            val file = share.openFile(
+                smbPath,
+                EnumSet.of(AccessMask.GENERIC_READ),
+                null,
+                SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OPEN,
+                null,
+            )
+            try {
+                val out = ByteArray(length)
+                var copied = 0
+                while (copied < length) {
+                    val chunk = minOf(1024 * 1024, length - copied)
+                    val n = file.read(out, offset + copied, copied, chunk)
+                    if (n <= 0) break
+                    copied += n
+                }
+                if (copied == out.size) out else out.copyOf(copied)
+            } finally {
+                runCatching { file.close() }
+            }
+        }
+    }
+
     override suspend fun performWriteFile(path: String, bytes: ByteArray) {
         executeWithRetry {
             val share = diskShare?.takeIf { it.isConnected }

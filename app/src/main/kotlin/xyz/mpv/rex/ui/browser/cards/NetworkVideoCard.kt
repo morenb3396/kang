@@ -7,6 +7,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,7 +19,9 @@ import androidx.compose.ui.unit.dp
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkFile
 import xyz.mpv.rex.domain.thumbnail.ThumbnailRepository
+import xyz.mpv.rex.kang.catalog.LocalThumbnailPageToken
 import xyz.mpv.rex.preferences.UiSettings
+import xyz.mpv.rex.repository.NetworkRepository
 import xyz.mpv.rex.utils.media.MediaFormatter
 import org.koin.compose.koinInject
 import kotlin.math.roundToInt
@@ -34,6 +37,10 @@ fun NetworkVideoCard(
   isSelected: Boolean = false,
 ) {
   val thumbnailRepository = koinInject<ThumbnailRepository>()
+  val networkRepository = koinInject<NetworkRepository>()
+  val pageToken = LocalThumbnailPageToken.current
+  val connectionStatuses by networkRepository.connectionStatuses.collectAsState()
+  val isOnline = connectionStatuses[connection.id]?.isConnected == true
   val targetThumbnailSize = 144.dp
   val thumbWidthPx = with(LocalDensity.current) { targetThumbnailSize.toPx().roundToInt() }
   var thumbnail by remember(connection.id, file.path, file.lastModified, thumbWidthPx) {
@@ -41,15 +48,19 @@ fun NetworkVideoCard(
   }
 
   if (uiSettings.showNetworkThumbnails) {
-    LaunchedEffect(connection.id, file.path, file.lastModified, thumbWidthPx) {
+    LaunchedEffect(connection.id, file.path, file.lastModified, thumbWidthPx, isOnline) {
       if (thumbnail == null) {
-        thumbnail = thumbnailRepository.getThumbnailViaProxy(
+        val loaded = thumbnailRepository.getThumbnailViaProxy(
           path = file.path,
           name = file.name,
           size = file.size,
           connection = connection,
-          dimension = thumbWidthPx
+          dimension = thumbWidthPx,
+          pageToken = pageToken,
         )
+        if (loaded != null) {
+          thumbnail = loaded
+        }
       }
     }
   }

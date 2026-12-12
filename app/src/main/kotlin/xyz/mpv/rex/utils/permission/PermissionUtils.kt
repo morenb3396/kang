@@ -48,12 +48,10 @@ object PermissionUtils {
   private const val FILE_ACCESS_TAG = "FileAccessRequest"
   
   /**
-   * Check if storage permission is currently granted.
+   * Kang is a Samba/SMB player and does not declare MANAGE_EXTERNAL_STORAGE.
    */
   fun isStoragePermissionGranted(context: Context): Boolean =
-    if (!BuildConfig.SCOPED_STORAGE_ONLY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      android.os.Environment.isExternalStorageManager()
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       ContextCompat.checkSelfPermission(
         context,
         android.Manifest.permission.READ_MEDIA_VIDEO,
@@ -71,51 +69,10 @@ object PermissionUtils {
     }
 
   /**
-   * Launch system storage permission request (All Files Access settings on Android 11+ non-playstore, or runtime permission).
+   * No-op for All Files Access since Kang does not request MANAGE_EXTERNAL_STORAGE.
    */
   fun requestStorageAccess(context: Context, onRequestPermission: () -> Unit) {
-    if (BuildConfig.SCOPED_STORAGE_ONLY) {
-      onRequestPermission()
-    } else {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        // Some OEM builds (e.g. Android 11 go devices) ship without an activity for either
-        // all-files-access intent, so every candidate must be guarded and we fall back to the
-        // app's own details page / the runtime permission instead of crashing (issue #471).
-        val candidates =
-          listOf(
-            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-              data = Uri.parse("package:${context.packageName}")
-            },
-            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-            Intent(
-              Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-              Uri.parse("package:${context.packageName}"),
-            ),
-          )
-
-        val started =
-          candidates.any { intent ->
-            runCatching {
-              // startActivity throws ActivityNotFoundException synchronously when nothing handles it.
-              // The NEW_TASK flag allows this to work from a non-Activity context as well.
-              if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-              context.startActivity(intent)
-            }.isSuccess
-          }
-
-        if (!started) {
-          Log.w(FILE_ACCESS_TAG, "No settings activity available for all-files access")
-          runCatching {
-            android.widget.Toast
-              .makeText(context, R.string.permission_settings_unavailable, android.widget.Toast.LENGTH_LONG)
-              .show()
-          }
-          onRequestPermission()
-        }
-      } else {
-        onRequestPermission()
-      }
-    }
+    onRequestPermission()
   }
   
   private var mediaRequestLauncher: ActivityResultLauncher<IntentSenderRequest>? = null

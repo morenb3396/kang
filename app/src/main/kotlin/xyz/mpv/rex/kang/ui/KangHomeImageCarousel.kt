@@ -777,6 +777,7 @@ private fun BannerImageCanvas(
   modifier: Modifier = Modifier,
 ) {
   val cache = koinInject<MemoryThumbnailLoader>()
+  val pageToken = xyz.mpv.rex.kang.catalog.LocalThumbnailPageToken.current
   var retry by remember(connection.id, image.path) { mutableIntStateOf(0) }
   val key = "banner:${connection.id}:1024:${image.lastModified}:${image.path}"
   // Bind state directly to (key, retry) so changing deck/page IMMEDIATELY clears any previous image's bitmap,
@@ -798,7 +799,7 @@ private fun BannerImageCanvas(
     }
     result = null
     try {
-      val bitmap = loadSmbImageBitmap(repository, connection, image.path, 1024)
+      val bitmap = loadSmbImageBitmap(repository, connection, image.path, 1024, pageToken = pageToken)
       cache.put(key, bitmap)
       result = Result.success(bitmap)
     } catch (e: CancellationException) {

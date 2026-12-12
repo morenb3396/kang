@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -164,20 +165,22 @@ fun KangImageGallery(
   }
 
   val content: @Composable () -> Unit = {
-    KangImageGalleryContent(
-      connection = connection,
-      rootPath = rootPath,
-      repository = repository,
-      onDismiss = requestDismiss,
-      appearProgress = appearProgress.value,
-      directoryImages = directoryImages,
-      initialImage = initialImage,
-      initialMode = initialMode,
-      preserveOrder = preserveOrder,
-      itemConnections = itemConnections,
-      onPageSelected = onPageSelected,
-      showFlightOverlay = useDialog,
-    )
+    xyz.mpv.rex.kang.catalog.ProvideActiveThumbnailPage(key = connection.id to rootPath) {
+      KangImageGalleryContent(
+        connection = connection,
+        rootPath = rootPath,
+        repository = repository,
+        onDismiss = requestDismiss,
+        appearProgress = appearProgress.value,
+        directoryImages = directoryImages,
+        initialImage = initialImage,
+        initialMode = initialMode,
+        preserveOrder = preserveOrder,
+        itemConnections = itemConnections,
+        onPageSelected = onPageSelected,
+        showFlightOverlay = useDialog,
+      )
+    }
   }
 
   if (useDialog) {
@@ -701,13 +704,14 @@ private fun ZoomableRemoteImage(
   onDisplayed: (suspend () -> Unit)?,
 ) {
   val scope = rememberCoroutineScope()
+  val pageToken = xyz.mpv.rex.kang.catalog.LocalThumbnailPageToken.current
   var retry by remember(connection.id, path) { mutableIntStateOf(0) }
   val key = "${connection.id}:full:$path:$retry"
   val result by produceState<Result<Bitmap>?>(null, key) {
     value = null
     try {
       // Decode up to 4096px (GPU texture safe max) so photos remain razor-sharp even when zoomed.
-      val bitmap = loadSmbImageBitmap(repository, connection, path, target = 4096)
+      val bitmap = loadSmbImageBitmap(repository, connection, path, target = 4096, pageToken = pageToken)
       value = Result.success(bitmap)
     } catch (e: CancellationException) {
       throw e
@@ -992,11 +996,14 @@ internal fun RemoteImage(
   onDisplayed: (suspend () -> Unit)? = null,
 ) {
   val cache = koinInject<MemoryThumbnailLoader>()
+  val pageToken = xyz.mpv.rex.kang.catalog.LocalThumbnailPageToken.current
+  val connectionStatuses by repository.connectionStatuses.collectAsState()
+  val isOnline = connectionStatuses[connection.id]?.isConnected == true
   val key = "${connection.id}:$target:$lastModified:$path"
   var result by remember(key, thumbnail) {
     mutableStateOf<Result<Bitmap>?>(if (thumbnail) cache.get(key)?.let { Result.success(it) } else null)
   }
-  LaunchedEffect(key, thumbnail) {
+  LaunchedEffect(key, thumbnail, isOnline) {
     if (result?.isSuccess == true) return@LaunchedEffect
     if (thumbnail) {
       cache.get(key)?.let {
@@ -1006,7 +1013,7 @@ internal fun RemoteImage(
     }
     result = null
     try {
-      val bitmap = loadSmbImageBitmap(repository, connection, path, target)
+      val bitmap = loadSmbImageBitmap(repository, connection, path, target, pageToken = pageToken)
       if (thumbnail) cache.put(key, bitmap)
       result = Result.success(bitmap)
     } catch (e: CancellationException) {

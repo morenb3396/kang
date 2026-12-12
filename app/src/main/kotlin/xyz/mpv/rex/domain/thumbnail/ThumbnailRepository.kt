@@ -61,11 +61,10 @@ class ThumbnailRepository(
     val timestamp: Long = System.currentTimeMillis(),
     val failureCount: Int = 1,
   )
-  private val failureTtlMs = 60_000L
+  private val failureTtlMs = 15_000L
 
   private val ongoingOperations = ConcurrentHashMap<String, Deferred<Bitmap?>>()
   private val ongoingProxyOperations = ConcurrentHashMap<String, ProxyRequest>()
-  private val proxyThumbnailSemaphore = Semaphore(3)
   internal var proxyExtractorForTesting: (suspend (tempVideo: Video, dimension: Int) -> Bitmap?)? = null
 
   private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -1152,6 +1151,7 @@ class ThumbnailRepository(
     size: Long,
     connection: NetworkConnection,
     dimension: Int = diskCacheDimension,
+    pageToken: Long = xyz.mpv.rex.kang.catalog.KangThumbnailPriority.currentActiveToken(),
   ): Bitmap? = withContext(Dispatchers.IO) {
     if (!appearancePreferences.showNetworkThumbnails.get()) return@withContext null
 
@@ -1170,7 +1170,7 @@ class ThumbnailRepository(
       } else {
         val newDeferred = repositoryScope.async {
           try {
-            proxyThumbnailSemaphore.withPermit {
+            xyz.mpv.rex.kang.catalog.KangThumbnailPriority.proxyThumbnailPool.withPermit(pageToken) {
               coroutineContext.ensureActive()
               synchronized(memoryCache) { memoryCache.get(videoKey) }?.let { return@withPermit it }
               if (isNetworkThumbnailFailed(connection.id, path)) return@withPermit null
@@ -1181,6 +1181,7 @@ class ThumbnailRepository(
 
               val targetDimension = maxOf(dimension, 512)
               var bitmap: Bitmap? = null
+              var transientConnectionFailure = false
               val testExtractor = proxyExtractorForTesting
               if (testExtractor != null) {
                 val tempVideo = Video(
@@ -1212,7 +1213,11 @@ class ThumbnailRepository(
                 }
                 val resolvedConnection = networkRepository?.getConnectionById(connection.id) ?: connection
                 if (resolvedConnection.id > 0L) {
-                  networkRepository?.ensureConnected(resolvedConnection, silent = true)
+                  val connected = networkRepository?.ensureConnected(resolvedConnection, silent = true)
+                  if (connected != null && connected.isFailure) {
+                    transientConnectionFailure = true
+                    return@withPermit null
+                  }
                 }
                 val streamId = "thumb_${connection.id}_${path.hashCode()}_${System.nanoTime()}"
 
@@ -1267,7 +1272,7 @@ class ThumbnailRepository(
                   memoryCache.put(videoKey, bitmap)
                   networkMemoryKeys.add(videoKey)
                 }
-              } else {
+              } else if (!transientConnectionFailure) {
                 markNetworkThumbnailFailed(connection.id, path)
               }
 

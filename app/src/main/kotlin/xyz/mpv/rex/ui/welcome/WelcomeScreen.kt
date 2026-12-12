@@ -167,15 +167,7 @@ object WelcomeScreen : Screen {
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
             FilledTonalButton(
-              onClick = {
-                if (isGranted) {
-                  navigateToMain()
-                } else {
-                  PermissionUtils.requestStorageAccess(context) {
-                    permissionLauncher.launch(PermissionUtils.getStoragePermission())
-                  }
-                }
-              },
+              onClick = { navigateToMain() },
               modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp),
@@ -190,17 +182,13 @@ object WelcomeScreen : Screen {
                 horizontalArrangement = Arrangement.Center,
               ) {
                 Icon(
-                  imageVector = if (isGranted) Icons.Filled.Check else Icons.AutoMirrored.Filled.ArrowForward,
+                  imageVector = Icons.Filled.Check,
                   contentDescription = null,
                   modifier = Modifier.size(20.dp),
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                  text = if (isGranted) {
-                    stringResource(R.string.welcome_get_started)
-                  } else {
-                    stringResource(R.string.welcome_grant_permission)
-                  },
+                  text = stringResource(R.string.welcome_get_started),
                   style = MaterialTheme.typography.titleMedium,
                   fontWeight = FontWeight.Bold,
                 )

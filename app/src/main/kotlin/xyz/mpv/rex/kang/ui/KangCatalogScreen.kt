@@ -99,11 +99,21 @@ import xyz.mpv.rex.preferences.UiPreferences
 import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.utils.media.MediaUtils
+import xyz.mpv.rex.kang.catalog.KangThumbnailPriority
+import xyz.mpv.rex.kang.catalog.LocalThumbnailPageToken
+import xyz.mpv.rex.kang.catalog.ProvideActiveThumbnailPage
 import xyz.mpv.rex.ui.utils.LocalBackStack
 import xyz.mpv.rex.ui.theme.kangGlass
 
 @Composable
 fun KangCatalogScreen() {
+  ProvideActiveThumbnailPage(key = "kang_catalog") {
+    KangCatalogScreenBody()
+  }
+}
+
+@Composable
+private fun KangCatalogScreenBody() {
   val database = koinInject<MpvExDatabase>()
   val repository = koinInject<NetworkRepository>()
   val scanner = koinInject<CatalogScanner>()
@@ -428,66 +438,175 @@ private fun CatalogCard(
   onGallery: (() -> Unit)?,
   onFavorite: (Boolean) -> Unit,
 ) {
+  val summaryText = when {
+    item.imageCount > 0 && item.videoCount > 0 -> "${item.imageCount} 图 · ${item.videoCount} 视频"
+    item.imageCount > 0 -> "${item.imageCount} 张图片"
+    item.videoCount > 0 -> "${item.videoCount} 个视频"
+    else -> "空目录"
+  }
   Card(
-    modifier = Modifier.kangGlass(MaterialTheme.shapes.extraLarge)
+    modifier = Modifier
+      .fillMaxWidth()
+      .kangGlass(MaterialTheme.shapes.extraLarge)
       .clickable(enabled = item.availability == CatalogAvailability.AVAILABLE, onClick = onOpen),
     colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
     shape = MaterialTheme.shapes.extraLarge,
   ) {
-    Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 14.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
       CatalogCover(item, connection, repository)
-      Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-        Text(item.displayName, Modifier.basicMarquee(), maxLines = 1, style = MaterialTheme.typography.titleMedium)
-        Text(item.path, Modifier.basicMarquee(), maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("${item.imageCount} 张图片 · ${item.videoCount} 个视频")
-      }
-      if (onManga != null && item.availability == CatalogAvailability.AVAILABLE) {
-        IconButton(onClick = onManga) {
-          Icon(Icons.AutoMirrored.Filled.MenuBook, "漫画模式", tint = MaterialTheme.colorScheme.primary)
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Text(
+            text = item.displayName,
+            modifier = Modifier.weight(1f).basicMarquee(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+          )
+          IconButton(
+            onClick = { onFavorite(!item.favorite) },
+            modifier = Modifier.size(34.dp),
+          ) {
+            Icon(
+              imageVector = if (item.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+              contentDescription = "收藏",
+              tint = if (item.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(20.dp),
+            )
+          }
         }
-      }
-      if (onGallery != null && item.availability == CatalogAvailability.AVAILABLE) {
-        IconButton(onClick = onGallery) {
-          Icon(Icons.Default.Image, "查看图片")
+        Text(
+          text = item.path,
+          modifier = Modifier.fillMaxWidth().basicMarquee(),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = summaryText,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (item.availability == CatalogAvailability.AVAILABLE && (onManga != null || onGallery != null)) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              if (onManga != null) {
+                Surface(
+                  onClick = onManga,
+                  shape = CircleShape,
+                  color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.84f),
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "漫画模式", modifier = Modifier.size(14.dp))
+                    Text("漫画", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                  }
+                }
+              }
+              if (onGallery != null) {
+                Surface(
+                  onClick = onGallery,
+                  shape = CircleShape,
+                  color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.84f),
+                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Icon(Icons.Default.Image, contentDescription = "查看图片", modifier = Modifier.size(14.dp))
+                    Text("图库", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                  }
+                }
+              }
+            }
+          }
         }
-      }
-      IconButton(onClick = { onFavorite(!item.favorite) }) {
-        Icon(if (item.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "收藏")
       }
     }
   }
 }
 
-private val catalogCoverRequests = Semaphore(3)
-
 @Composable
 private fun CatalogCover(item: CatalogDirectory, connection: NetworkConnection?, repository: NetworkRepository) {
   val cache = koinInject<MemoryThumbnailLoader>()
   val thumbnails = koinInject<ThumbnailRepository>()
+  val pageToken = LocalThumbnailPageToken.current
+  val connectionStatuses by repository.connectionStatuses.collectAsState()
+  val isOnline = connection?.id?.let { connectionStatuses[it]?.isConnected } == true
   val cacheKey = "catalog:${item.id}:${item.generation}"
-  val cover by produceState<Bitmap?>(null, cacheKey, connection, item.availability) {
-    value = null
-    if (connection == null || item.availability != CatalogAvailability.AVAILABLE) return@produceState
-    value = cache.get(cacheKey) ?: try {
-      withContext(Dispatchers.IO) {
-        catalogCoverRequests.withPermit {
-          findCatalogCover(item, connection, repository, thumbnails)
+  val cachedInitial = remember(cacheKey) { cache.get(cacheKey) }
+  var cover by remember(cacheKey) { mutableStateOf(cachedInitial) }
+
+  androidx.compose.runtime.LaunchedEffect(cacheKey, connection?.id, item.availability, isOnline) {
+    if (cover != null) return@LaunchedEffect
+    if (connection == null || item.availability != CatalogAvailability.AVAILABLE) return@LaunchedEffect
+    cache.get(cacheKey)?.let {
+      cover = it
+      return@LaunchedEffect
+    }
+    var loaded: Bitmap? = null
+    for (attempt in 0..1) {
+      loaded = try {
+        withContext(Dispatchers.IO) {
+          KangThumbnailPriority.catalogCoverPool.withPermit(pageToken) {
+            findCatalogCover(item, connection, repository, thumbnails, pageToken)
+          }
         }
-      }?.also { cache.put(cacheKey, it) }
-    } catch (cancellation: CancellationException) {
-      throw cancellation
-    } catch (_: Exception) {
-      null
+      } catch (cancellation: CancellationException) {
+        throw cancellation
+      } catch (_: Exception) {
+        null
+      }
+      if (loaded != null) break
+      if (attempt == 0) kotlinx.coroutines.delay(350L)
+    }
+    if (loaded != null) {
+      cache.put(cacheKey, loaded)
+      cover = loaded
     }
   }
   Box(
-    Modifier.size(width = 112.dp, height = 96.dp).clip(MaterialTheme.shapes.medium)
+    Modifier
+      .size(width = 96.dp, height = 84.dp)
+      .clip(RoundedCornerShape(14.dp))
       .background(MaterialTheme.colorScheme.secondaryContainer),
     contentAlignment = Alignment.Center,
   ) {
     val bitmap = cover
     if (bitmap != null) {
-      Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+      Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     } else {
       Icon(
         when {
@@ -508,31 +627,55 @@ private suspend fun findCatalogCover(
   connection: NetworkConnection,
   repository: NetworkRepository,
   thumbnails: ThumbnailRepository,
+  pageToken: Long,
 ): Bitmap? {
   val pending = ArrayDeque(listOf(normalizeRemotePath(item.path)))
   val visited = mutableSetOf<String>()
-  var image: NetworkFile? = null
-  var attemptedVideos = 0
-  while (pending.isNotEmpty()) {
+  val candidateVideos = mutableListOf<NetworkFile>()
+  val maxFoldersToInspect = 8
+
+  // Pass 1: Prefer direct image covers first (fast ~100ms SMB decode, never stalls on video extraction).
+  while (pending.isNotEmpty() && visited.size < maxFoldersToInspect) {
     kotlin.coroutines.coroutineContext.ensureActive()
     val path = pending.removeFirst()
     if (!visited.add(path)) continue
     val entries = repository.listFiles(connection, path.ifBlank { "/" }).getOrNull() ?: continue
     val files = entries.filterNot { it.isDirectory }.sortedBy { it.name.lowercase() }
-    if (image == null && item.imageCount > 0) image = files.firstOrNull { MediaKinds.isImage(it.name) }
-    if (attemptedVideos < 2 && item.videoCount > 0) {
-      for (video in files.filter { MediaKinds.isVideo(it.name) }.take(2 - attemptedVideos)) {
-        attemptedVideos++
-        thumbnails.getThumbnailViaProxy(video.path, video.name, video.size, connection, 512)?.let { return it }
+
+    if (item.imageCount > 0) {
+      val images = files.filter { !it.isHidden && MediaKinds.isImage(it.name) }.take(3)
+      for (image in images) {
+        val decoded = runCatching {
+          loadSmbImageBitmap(repository, connection, image.path, 512, pageToken = pageToken)
+        }.getOrNull()
+        if (decoded != null) return decoded
       }
     }
-    if ((item.videoCount == 0 || attemptedVideos >= minOf(item.videoCount, 2)) &&
-      (image != null || item.imageCount == 0)
-    ) break
-    entries.asSequence().filter { it.isDirectory && !it.isHidden && it.name != "." && it.name != ".." }
-      .sortedBy { it.name.lowercase() }.forEach { pending.addLast(normalizeRemotePath(it.path)) }
+
+    if (candidateVideos.size < 2 && item.videoCount > 0) {
+      candidateVideos += files.filter { MediaKinds.isVideo(it.name) }.take(2 - candidateVideos.size)
+    }
+
+    // For video-only dirs, try first video immediately as soon as found.
+    if (item.imageCount == 0 && candidateVideos.isNotEmpty()) {
+      for (video in candidateVideos) {
+        thumbnails.getThumbnailViaProxy(video.path, video.name, video.size, connection, 512, pageToken = pageToken)?.let { return it }
+      }
+      candidateVideos.clear()
+    }
+
+    entries.asSequence()
+      .filter { it.isDirectory && !it.isHidden && it.name != "." && it.name != ".." }
+      .sortedBy { it.name.lowercase() }
+      .forEach { pending.addLast(normalizeRemotePath(it.path)) }
   }
-  return image?.let { loadSmbImageBitmap(repository, connection, it.path, 512) }
+
+  // Pass 2: Fallback to video thumbnail if mixed directory images failed or weren't found near root.
+  for (video in candidateVideos) {
+    kotlin.coroutines.coroutineContext.ensureActive()
+    thumbnails.getThumbnailViaProxy(video.path, video.name, video.size, connection, 512, pageToken = pageToken)?.let { return it }
+  }
+  return null
 }
 
 private fun CatalogType?.toggle(target: CatalogType): CatalogType? = if (this == target) null else target

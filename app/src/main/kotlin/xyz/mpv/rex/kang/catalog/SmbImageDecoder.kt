@@ -6,8 +6,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.repository.NetworkRepository
@@ -22,7 +20,6 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeoutException
 
-private val imageDecoders = Semaphore(3)
 private const val MAX_IMAGE_BYTES = 48 * 1024 * 1024
 private const val GPU_SAFE_MAX_EDGE = 4096
 
@@ -31,9 +28,10 @@ internal suspend fun loadSmbImageBitmap(
   connection: NetworkConnection,
   path: String,
   target: Int,
+  pageToken: Long = KangThumbnailPriority.currentActiveToken(),
 ): Bitmap = withContext(Dispatchers.IO) {
   currentCoroutineContext().ensureActive()
-  imageDecoders.withPermit {
+  KangThumbnailPriority.imageDecodePool.withPermit(pageToken) {
     currentCoroutineContext().ensureActive()
     val bytes = readSmbBytesWithRetry(repository, connection, path)
     currentCoroutineContext().ensureActive()
@@ -104,7 +102,7 @@ private suspend fun readSmbBytesWithRetry(
       lastError = e
       if (attempt == 0) {
         currentCoroutineContext().ensureActive()
-        runCatching { repository.connect(connection) }
+        runCatching { repository.connect(connection, silent = true, forceReconnect = true) }
       }
     }
   }

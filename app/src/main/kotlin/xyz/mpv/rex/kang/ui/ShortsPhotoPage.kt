@@ -37,6 +37,7 @@ import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.CancellationException
 import org.koin.compose.koinInject
 import xyz.mpv.rex.domain.recentlyplayed.repository.RecentlyPlayedRepository
+import xyz.mpv.rex.kang.catalog.LocalThumbnailPageToken
 import xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader
 import xyz.mpv.rex.kang.catalog.ShortsMedia
 import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
@@ -54,6 +55,7 @@ internal fun ShortsPhotoPage(
 ) {
   val cache = koinInject<MemoryThumbnailLoader>()
   val history = koinInject<RecentlyPlayedRepository>()
+  val pageToken = LocalThumbnailPageToken.current
   var retry by remember(media) { mutableIntStateOf(0) }
   val target = if (viewing) 2048 else 512
   val cacheKey = "${media.serverId}:$target:${media.file.lastModified}:${media.file.path}"
@@ -67,7 +69,7 @@ internal fun ShortsPhotoPage(
     }
     try {
       val server = repository.getConnectionById(media.serverId) ?: error("服务器不可用")
-      val bitmap = loadSmbImageBitmap(repository, server, media.file.path, target)
+      val bitmap = loadSmbImageBitmap(repository, server, media.file.path, target, pageToken = pageToken)
       if (!viewing) cache.put(cacheKey, bitmap)
       result = Result.success(bitmap)
     } catch (cancelled: CancellationException) {

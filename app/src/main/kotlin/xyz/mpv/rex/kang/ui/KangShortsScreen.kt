@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.snapshotFlow
 import xyz.mpv.rex.domain.network.SmbMediaReference
 import xyz.mpv.rex.domain.recentlyplayed.repository.RecentlyPlayedRepository
+import xyz.mpv.rex.kang.catalog.ProvideActiveThumbnailPage
 import xyz.mpv.rex.kang.catalog.ShortsMedia
 import xyz.mpv.rex.kang.catalog.ShortsIndex
 import xyz.mpv.rex.kang.catalog.ShortsIndexRoot
@@ -347,6 +348,13 @@ private class KangShortsViewModel(
 
 @Composable
 internal fun KangShortsScreen() {
+  ProvideActiveThumbnailPage(key = "kang_shorts") {
+    KangShortsScreenBody()
+  }
+}
+
+@Composable
+private fun KangShortsScreenBody() {
   val repository = koinInject<NetworkRepository>()
   val prefs = koinInject<PreferenceStore>()
   val index = koinInject<ShortsIndex>()
@@ -698,6 +706,17 @@ private fun ShortsPager(
       feedPages.getOrNull(page)?.let(::selectPage)
     }
   }
+  LaunchedEffect(currentIndex, feedPages, active) {
+    if (!active) return@LaunchedEffect
+    val upcoming = feedPages.getOrNull(currentIndex + 1)?.media ?: return@LaunchedEffect
+    if (upcoming.isImage) return@LaunchedEffect
+    val server = withContext(Dispatchers.IO) { repository.getConnectionById(upcoming.serverId) } ?: return@LaunchedEffect
+    NetworkStreamingProxy.getInstance()?.prefetchRememberedSegmentForSmb(
+      connection = server,
+      filePath = upcoming.file.path,
+      fileSize = upcoming.file.size,
+    )
+  }
   var photoFraming by remember(reference, active) { mutableStateOf(ShortsFraming()) }
   var photoTransforming by remember(reference, active) { mutableStateOf(false) }
   var headerHeight by remember { mutableIntStateOf(0) }
@@ -912,6 +931,12 @@ private fun ShortsVideoPlayer(
   }
 
   val showsLiveFrame = loaded && loadedVideo == video && !startFailed && !playbackFailed
+  LaunchedEffect(streamUrl, duration) {
+    val url = streamUrl
+    if (!url.isNullOrBlank() && duration > 0.0) {
+      NetworkStreamingProxy.getInstance()?.prefetchRememberedSegmentForUrl(url, duration)
+    }
+  }
   val history = koinInject<RecentlyPlayedRepository>()
   LaunchedEffect(video, showsLiveFrame) {
     if (showsLiveFrame) {

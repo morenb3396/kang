@@ -64,10 +64,12 @@ import `is`.xyz.mpv.MPVLib
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import org.koin.compose.koinInject
+import xyz.mpv.rex.domain.network.SmbMediaReference
 import xyz.mpv.rex.preferences.preference.Preference
 import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.ui.browser.networkstreaming.proxy.NetworkStreamingProxy
@@ -76,35 +78,85 @@ import kotlin.math.roundToLong
 
 private val QUICK_MEMORY_ACTIVE_COLOR = Color(0xFFFFB300)
 
+@Serializable
+data class KangQuickMemoryEntry(
+  val s: Double,
+  val d: Double = 0.0,
+  val b: Long = -1L,
+  val f: Long = -1L,
+) {
+  val seconds: Double get() = s
+  val durationSeconds: Double get() = d
+  val byteOffset: Long get() = b
+  val fileSize: Long get() = f
+}
+
 /**
  * Per-video quick timestamp bookmark store persisted in [PreferenceStore].
  *
  * Each video is keyed by its canonical URI (for SMB streams via [NetworkStreamingProxy.smbMediaReference],
  * or raw media path for local/network files), so the main player and Shorts share the exact same
- * remembered timestamp for any given video.
+ * remembered timestamp and byte-offset hint for pre-caching the remembered segment on open.
  */
 object KangVideoQuickMemoryStore {
   private const val PREF_KEY = "kang_video_quick_memory_v1"
+  private const val PREF_META_KEY = "kang_video_quick_memory_meta_v2"
   private const val MAX_ENTRIES = 500
   private val json = Json { ignoreUnknownKeys = true }
   private val serializer = MapSerializer(String.serializer(), Double.serializer())
+  private val metaSerializer = MapSerializer(String.serializer(), KangQuickMemoryEntry.serializer())
 
   private fun pref(prefs: PreferenceStore): Preference<String> = prefs.getString(PREF_KEY, "{}")
+  private fun metaPref(prefs: PreferenceStore): Preference<String> = prefs.getString(PREF_META_KEY, "{}")
 
   fun observeAll(prefs: PreferenceStore): Flow<Map<String, Double>> =
     pref(prefs).changes().map(::decode)
 
   fun getAll(prefs: PreferenceStore): Map<String, Double> = decode(pref(prefs).get())
 
+  fun getAllEntries(prefs: PreferenceStore): Map<String, KangQuickMemoryEntry> {
+    val legacy = decode(pref(prefs).get())
+    val meta = decodeEntries(metaPref(prefs).get())
+    if (legacy.isEmpty()) return meta
+    val merged = LinkedHashMap<String, KangQuickMemoryEntry>(legacy.size)
+    for ((k, sec) in legacy) {
+      val m = meta[k]
+      merged[k] = if (m != null && kotlin.math.abs(m.s - sec) < 0.05) m else KangQuickMemoryEntry(s = sec)
+    }
+    return merged
+  }
+
   fun get(prefs: PreferenceStore, videoKey: String): Double? {
     val clean = normalizeKey(videoKey) ?: return null
     return getAll(prefs)[clean]
   }
 
-  fun save(prefs: PreferenceStore, videoKey: String, seconds: Double): Double? {
+  fun getEntry(prefs: PreferenceStore, videoKey: String): KangQuickMemoryEntry? {
+    val clean = normalizeKey(videoKey) ?: return null
+    return getAllEntries(prefs)[clean]
+  }
+
+  fun getEntryForSmb(prefs: PreferenceStore, connectionId: Long, filePath: String): KangQuickMemoryEntry? {
+    if (connectionId <= 0L || filePath.isBlank()) return null
+    val uri = SmbMediaReference(connectionId, filePath).toUri().toString()
+    return getEntry(prefs, uri)
+  }
+
+  fun save(
+    prefs: PreferenceStore,
+    videoKey: String,
+    seconds: Double,
+    durationSeconds: Double = 0.0,
+    byteOffset: Long = -1L,
+    fileSize: Long = -1L,
+  ): Double? {
     val clean = normalizeKey(videoKey) ?: return null
     if (!seconds.isFinite()) return null
     val clamped = seconds.coerceAtLeast(0.0)
+    val safeDuration = if (durationSeconds.isFinite() && durationSeconds > 0.0) durationSeconds else 0.0
+    val safeByteOffset = if (byteOffset >= 0L) byteOffset else -1L
+    val safeFileSize = if (fileSize > 0L) fileSize else -1L
+
     val current = LinkedHashMap(getAll(prefs))
     current.remove(clean)
     current[clean] = clamped
@@ -113,6 +165,20 @@ object KangVideoQuickMemoryStore {
       current.remove(oldestKey)
     }
     pref(prefs).set(encode(current))
+
+    val currentMeta = LinkedHashMap(getAllEntries(prefs))
+    currentMeta.remove(clean)
+    currentMeta[clean] = KangQuickMemoryEntry(
+      s = clamped,
+      d = safeDuration,
+      b = safeByteOffset,
+      f = safeFileSize,
+    )
+    while (currentMeta.size > MAX_ENTRIES) {
+      val oldestKey = currentMeta.keys.firstOrNull() ?: break
+      currentMeta.remove(oldestKey)
+    }
+    metaPref(prefs).set(encodeEntries(currentMeta))
     return clamped
   }
 
@@ -122,6 +188,35 @@ object KangVideoQuickMemoryStore {
     if (current.remove(clean) != null) {
       pref(prefs).set(encode(current))
     }
+    val currentMeta = LinkedHashMap(decodeEntries(metaPref(prefs).get()))
+    if (currentMeta.remove(clean) != null) {
+      metaPref(prefs).set(encodeEntries(currentMeta))
+    }
+  }
+
+  /**
+   * Computes the target byte offset in [actualFileSize] for pre-caching a remembered video segment.
+   * Prefers exact mpv `stream-pos` when recorded for the same file size, falling back to proportional
+   * timestamp ratio (`seconds / duration * fileSize`).
+   */
+  internal fun estimateTargetByteOffset(
+    entry: KangQuickMemoryEntry,
+    actualFileSize: Long,
+    actualDurationSeconds: Double = 0.0,
+  ): Long? {
+    if (actualFileSize <= 0L) return null
+    if (entry.byteOffset in 0L until actualFileSize &&
+      (entry.fileSize <= 0L || entry.fileSize == actualFileSize)
+    ) {
+      return entry.byteOffset
+    }
+    val duration = when {
+      actualDurationSeconds.isFinite() && actualDurationSeconds > 0.0 -> actualDurationSeconds
+      entry.durationSeconds.isFinite() && entry.durationSeconds > 0.0 -> entry.durationSeconds
+      else -> return null
+    }
+    val ratio = (entry.seconds / duration).coerceIn(0.0, 0.995)
+    return (ratio * actualFileSize.toDouble()).toLong().coerceIn(0L, actualFileSize - 1L)
   }
 
   internal fun normalizeKey(raw: String?): String? = raw?.trim()?.takeIf { it.isNotEmpty() }
@@ -142,6 +237,17 @@ object KangVideoQuickMemoryStore {
 
   internal fun encode(map: Map<String, Double>): String =
     runCatching { json.encodeToString(serializer, map) }.getOrDefault("{}")
+
+  internal fun decodeEntries(raw: String): Map<String, KangQuickMemoryEntry> {
+    if (raw.isBlank() || raw == "{}") return emptyMap()
+    return runCatching {
+      json.decodeFromString(metaSerializer, raw)
+        .filter { (k, v) -> k.isNotBlank() && v.s.isFinite() && v.s >= 0.0 }
+    }.getOrDefault(emptyMap())
+  }
+
+  internal fun encodeEntries(map: Map<String, KangQuickMemoryEntry>): String =
+    runCatching { json.encodeToString(metaSerializer, map) }.getOrDefault("{}")
 }
 
 internal fun formatQuickMemoryTime(seconds: Double): String {
@@ -187,6 +293,21 @@ internal fun PlayerQuickMemoryButton(
   val activeKey = videoKey ?: return
   val savedSeconds = allMemories[activeKey]
   val isSet = savedSeconds != null
+
+  // Fallback pre-cache once duration is known (handles legacy bookmarks without saved byteOffset,
+  // and immediately warms the newly remembered segment after long-press save).
+  LaunchedEffect(activeKey, savedSeconds) {
+    if (savedSeconds == null) return@LaunchedEffect
+    repeat(20) {
+      val mpvPath = runCatching { MPVLib.getPropertyString("path") }.getOrNull()
+      val duration = runCatching { MPVLib.getPropertyDouble("duration") }.getOrNull() ?: 0.0
+      if (!mpvPath.isNullOrBlank() && duration.isFinite() && duration > 0.0) {
+        NetworkStreamingProxy.getInstance()?.prefetchRememberedSegmentForUrl(mpvPath, duration)
+        return@LaunchedEffect
+      }
+      delay(250)
+    }
+  }
 
   var savePulseNonce by remember { mutableIntStateOf(0) }
   var jumpPulseNonce by remember { mutableIntStateOf(0) }
@@ -286,7 +407,17 @@ internal fun PlayerQuickMemoryButton(
           val nowSec = runCatching { MPVLib.getPropertyDouble("time-pos") }.getOrNull()
           if (nowSec != null && nowSec.isFinite() && nowSec >= 0.0) {
             val hadExisting = savedSeconds != null
-            KangVideoQuickMemoryStore.save(prefs, activeKey, nowSec)
+            val durationSec = runCatching { MPVLib.getPropertyDouble("duration") }.getOrNull() ?: 0.0
+            val streamPos = runCatching { MPVLib.getPropertyLong("stream-pos") }.getOrNull() ?: -1L
+            val fileSize = runCatching { MPVLib.getPropertyLong("file-size") }.getOrNull() ?: -1L
+            KangVideoQuickMemoryStore.save(
+              prefs = prefs,
+              videoKey = activeKey,
+              seconds = nowSec,
+              durationSeconds = durationSec,
+              byteOffset = streamPos,
+              fileSize = fileSize,
+            )
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             savePulseNonce++
             val label = formatQuickMemoryTime(nowSec)
@@ -476,7 +607,21 @@ internal fun ShortsQuickMemoryButton(
           val nowSec = currentPositionSeconds()
           if (nowSec.isFinite() && nowSec >= 0.0) {
             val hadExisting = savedSeconds != null
-            KangVideoQuickMemoryStore.save(prefs, key, nowSec)
+            val durationSec = runCatching { MPVLib.getPropertyDouble("duration") }.getOrNull() ?: 0.0
+            val streamPos = runCatching { MPVLib.getPropertyLong("stream-pos") }.getOrNull() ?: -1L
+            val fileSize = runCatching { MPVLib.getPropertyLong("file-size") }.getOrNull() ?: -1L
+            KangVideoQuickMemoryStore.save(
+              prefs = prefs,
+              videoKey = key,
+              seconds = nowSec,
+              durationSeconds = durationSec,
+              byteOffset = streamPos,
+              fileSize = fileSize,
+            )
+            val mpvPath = runCatching { MPVLib.getPropertyString("path") }.getOrNull()
+            if (!mpvPath.isNullOrBlank() && durationSec.isFinite() && durationSec > 0.0) {
+              NetworkStreamingProxy.getInstance()?.prefetchRememberedSegmentForUrl(mpvPath, durationSec)
+            }
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             savePulseNonce++
             val label = formatQuickMemoryTime(nowSec)

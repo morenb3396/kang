@@ -459,14 +459,11 @@ class MainActivity : FragmentActivity() {
   @Composable
   fun Navigator() {
     val context = LocalContext.current
-    val hasCompletedOnboarding = appearancePreferences.onboardingCompleted.get()
-    val initialScreen = remember {
-      if (hasCompletedOnboarding) {
-        MainScreen
-      } else {
-        WelcomeScreen
-      }
+    // Kang is a Samba/SMB player and does not require local file-management permissions on launch.
+    if (!appearancePreferences.onboardingCompleted.get()) {
+      appearancePreferences.onboardingCompleted.set(true)
     }
+    val initialScreen = remember { MainScreen }
     val backstack = rememberNavBackStack(initialScreen)
 
     @Suppress("UNCHECKED_CAST")

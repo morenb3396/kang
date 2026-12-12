@@ -41,6 +41,10 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
 
   companion object {
     private const val TAG = "NetworkStreamingProxy"
+    private const val MAX_PREFETCHED_VIDEOS = 2
+    private const val PREFETCH_LEAD_BYTES = 1024L * 1024L
+    private const val PREFETCH_WINDOW_BYTES = 6L * 1024L * 1024L
+    private const val PREFETCH_CHUNK_BYTES = 1024 * 1024
 
     @Volatile
     private var instance: NetworkStreamingProxy? = null
@@ -118,6 +122,179 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
   // Store active connections and their clients
   private val activeStreams = ConcurrentHashMap<String, StreamInfo>()
 
+  // Bounded RAM cache for pre-cached remembered video segments (e.g. quick-memory bookmark windows)
+  private val prefetchLock = Any()
+  private val prefetchedSegments = LinkedHashMap<String, PrefetchedSegment>(4, 0.75f, true)
+  private val inFlightPrefetches = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+
+  internal data class PrefetchedSegment(
+    val startOffset: Long,
+    val bytes: ByteArray,
+  ) {
+    val endExclusive: Long get() = startOffset + bytes.size.toLong()
+    fun contains(offset: Long): Boolean = offset in startOffset until endExclusive
+  }
+
+  private fun segmentCacheKey(connectionId: Long, filePath: String): String =
+    "$connectionId|${filePath.trim('/')}"
+
+  private fun findPrefetchedSegment(streamInfo: StreamInfo, offset: Long): PrefetchedSegment? {
+    if (streamInfo.connection.id <= 0L) return null
+    val key = segmentCacheKey(streamInfo.connection.id, streamInfo.filePath)
+    return synchronized(prefetchLock) {
+      prefetchedSegments[key]?.takeIf { it.contains(offset) }
+    }
+  }
+
+  private fun putPrefetchedSegment(key: String, segment: PrefetchedSegment) {
+    synchronized(prefetchLock) {
+      prefetchedSegments[key] = segment
+      while (prefetchedSegments.size > MAX_PREFETCHED_VIDEOS) {
+        val eldest = prefetchedSegments.keys.firstOrNull() ?: break
+        prefetchedSegments.remove(eldest)
+      }
+    }
+  }
+
+  /**
+   * Pre-caches the SMB byte window around a video's saved quick-memory timestamp when the
+   * duration becomes known (handles legacy bookmarks saved without an exact byte offset,
+   * and refreshes the cache after a user updates a bookmark).
+   */
+  fun prefetchRememberedSegmentForUrl(proxyUrl: String?, durationSeconds: Double) {
+    if (proxyUrl.isNullOrBlank() || !durationSeconds.isFinite() || durationSeconds <= 0.0) return
+    val streamId = extractStreamIdFromUrl(proxyUrl) ?: return
+    val streamInfo = activeStreams[streamId] ?: return
+    if (streamInfo.connection.protocol != NetworkProtocol.SMB || streamInfo.connection.id <= 0L) return
+    val prefs = runCatching {
+      org.koin.java.KoinJavaComponent.get<xyz.mpv.rex.preferences.preference.PreferenceStore>(
+        xyz.mpv.rex.preferences.preference.PreferenceStore::class.java,
+      )
+    }.getOrNull() ?: return
+    val entry = xyz.mpv.rex.kang.player.KangVideoQuickMemoryStore.getEntryForSmb(
+      prefs,
+      streamInfo.connection.id,
+      streamInfo.filePath,
+    ) ?: return
+    scheduleMemorySegmentPrefetch(
+      connection = streamInfo.connection,
+      filePath = streamInfo.filePath,
+      knownFileSize = streamInfo.fileSize,
+      entry = entry,
+      durationSeconds = durationSeconds,
+      onResolvedFileSize = { resolved -> if (streamInfo.fileSize <= 0L) streamInfo.fileSize = resolved },
+    )
+  }
+
+  /**
+   * Proactively pre-caches the remembered segment of an upcoming SMB video before it is even
+   * opened (for example, the next video in Shorts).
+   */
+  fun prefetchRememberedSegmentForSmb(
+    connection: NetworkConnection,
+    filePath: String,
+    fileSize: Long = -1L,
+  ) {
+    if (connection.protocol != NetworkProtocol.SMB || connection.id <= 0L || filePath.isBlank()) return
+    val prefs = runCatching {
+      org.koin.java.KoinJavaComponent.get<xyz.mpv.rex.preferences.preference.PreferenceStore>(
+        xyz.mpv.rex.preferences.preference.PreferenceStore::class.java,
+      )
+    }.getOrNull() ?: return
+    val entry = xyz.mpv.rex.kang.player.KangVideoQuickMemoryStore.getEntryForSmb(
+      prefs,
+      connection.id,
+      filePath,
+    ) ?: return
+    scheduleMemorySegmentPrefetch(
+      connection = connection,
+      filePath = filePath,
+      knownFileSize = fileSize,
+      entry = entry,
+      durationSeconds = 0.0,
+    )
+  }
+
+  private fun scheduleMemorySegmentPrefetch(
+    connection: NetworkConnection,
+    filePath: String,
+    knownFileSize: Long,
+    entry: xyz.mpv.rex.kang.player.KangQuickMemoryEntry,
+    durationSeconds: Double,
+    onResolvedFileSize: ((Long) -> Unit)? = null,
+  ) {
+    if (connection.protocol != NetworkProtocol.SMB || connection.id <= 0L) return
+    val cacheKey = segmentCacheKey(connection.id, filePath)
+    if (inFlightPrefetches[cacheKey]?.isActive == true) return
+    val job = proxyScope.launch {
+      var dedicatedClient: NetworkClient? = null
+      try {
+        val relativePath = resolveSmbRelativePath(filePath) ?: return@launch
+        val client = NetworkClientFactory.createClient(connection)
+        dedicatedClient = client
+        val active = if (client is SmbNegotiatingClient) {
+          client.activeClient()
+        } else {
+          if (!client.isConnected()) client.connect().getOrThrow()
+          client
+        }
+        val smbClient = active as? SmbClient ?: return@launch
+
+        val effectiveSize = if (knownFileSize > 0L) {
+          knownFileSize
+        } else {
+          (smbClient.getFileSize(relativePath).getOrNull() ?: -1L).also { size ->
+            if (size > 0L) onResolvedFileSize?.invoke(size)
+          }
+        }
+        if (effectiveSize <= 0L) return@launch
+        val targetOffset = xyz.mpv.rex.kang.player.KangVideoQuickMemoryStore.estimateTargetByteOffset(
+          entry = entry,
+          actualFileSize = effectiveSize,
+          actualDurationSeconds = durationSeconds,
+        ) ?: return@launch
+
+        val windowStart = (targetOffset - PREFETCH_LEAD_BYTES).coerceAtLeast(0L)
+        val windowLen = minOf(PREFETCH_WINDOW_BYTES, effectiveSize - windowStart).toInt()
+        if (windowLen <= 0) return@launch
+
+        val alreadyCached = synchronized(prefetchLock) {
+          val existing = prefetchedSegments[cacheKey]
+          existing != null &&
+            existing.startOffset <= windowStart &&
+            existing.endExclusive >= windowStart + windowLen
+        }
+        if (alreadyCached) return@launch
+
+        val bytes = smbClient.readRange(relativePath, windowStart, windowLen)
+        if (bytes.isNotEmpty()) {
+          putPrefetchedSegment(cacheKey, PrefetchedSegment(windowStart, bytes))
+          Log.d(TAG, "Pre-cached remembered segment for $filePath: offset=$windowStart len=${bytes.size}")
+        }
+      } catch (e: Exception) {
+        Log.d(TAG, "Remembered segment prefetch skipped for $filePath: ${e.message}")
+      } finally {
+        runCatching { dedicatedClient?.disconnect() }
+        inFlightPrefetches.remove(cacheKey)
+      }
+    }
+    inFlightPrefetches[cacheKey] = job
+  }
+
+  private fun resolveSmbRelativePath(filePath: String): String? = when {
+    filePath.startsWith("smb://", ignoreCase = true) -> {
+      val pathAfterProtocol = filePath.substring(6)
+      val firstSlash = pathAfterProtocol.indexOf('/')
+      if (firstSlash == -1) null
+      else {
+        val pathAfterHost = pathAfterProtocol.substring(firstSlash + 1)
+        val secondSlash = pathAfterHost.indexOf('/')
+        if (secondSlash == -1) "" else pathAfterHost.substring(secondSlash + 1)
+      }
+    }
+    else -> filePath.trim('/')
+  }
+
   data class StreamInfo(
     val connection: NetworkConnection,
     val filePath: String,
@@ -149,6 +326,28 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
 
     activeStreams[streamId] = streamInfo
 
+    // Prioritize pre-caching any remembered quick-memory segment BEFORE playback seeks to it.
+    if (!streamId.startsWith("thumb_") && connection.protocol == NetworkProtocol.SMB && connection.id > 0L) {
+      val prefs = runCatching {
+        org.koin.java.KoinJavaComponent.get<xyz.mpv.rex.preferences.preference.PreferenceStore>(
+          xyz.mpv.rex.preferences.preference.PreferenceStore::class.java,
+        )
+      }.getOrNull()
+      val entry = prefs?.let {
+        xyz.mpv.rex.kang.player.KangVideoQuickMemoryStore.getEntryForSmb(it, connection.id, filePath)
+      }
+      if (entry != null) {
+        scheduleMemorySegmentPrefetch(
+          connection = connection,
+          filePath = filePath,
+          knownFileSize = fileSize,
+          entry = entry,
+          durationSeconds = 0.0,
+          onResolvedFileSize = { resolved -> if (streamInfo.fileSize <= 0L) streamInfo.fileSize = resolved },
+        )
+      }
+    }
+
     return "http://127.0.0.1:$listeningPort/$streamId"
   }
 
@@ -176,6 +375,9 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
   private fun cleanup() {
     val streamIds = activeStreams.keys.toList()
     streamIds.forEach { unregisterStream(it) }
+    inFlightPrefetches.values.forEach { it.cancel() }
+    inFlightPrefetches.clear()
+    synchronized(prefetchLock) { prefetchedSegments.clear() }
   }
 
   override fun serve(session: IHTTPSession): Response {
@@ -529,6 +731,25 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
   }
 
   private fun getStreamWithOffset(
+    streamInfo: StreamInfo,
+    offset: Long,
+    contentLength: Long,
+  ): InputStream? {
+    val cached = findPrefetchedSegment(streamInfo, offset)
+    if (cached != null) {
+      return CachedPrefixInputStream(
+        segment = cached,
+        requestOffset = offset,
+        requestLength = contentLength,
+        tailSupplier = { tailOffset, tailLength ->
+          openLiveStreamWithOffset(streamInfo, tailOffset, tailLength)
+        },
+      )
+    }
+    return openLiveStreamWithOffset(streamInfo, offset, contentLength)
+  }
+
+  private fun openLiveStreamWithOffset(
     streamInfo: StreamInfo,
     offset: Long,
     contentLength: Long,
@@ -1016,6 +1237,62 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
         // must not be closed from this stream.
         runCatching { fileHandle.close() }
         runCatching { diskShare.close() }
+      }
+    }
+  }
+
+  /**
+   * Serves the pre-cached remembered video segment instantaneously from RAM, then lazily opens
+   * and chains the live SMB stream if playback continues past the pre-cached byte window.
+   */
+  internal class CachedPrefixInputStream(
+    private val segment: PrefetchedSegment,
+    requestOffset: Long,
+    requestLength: Long,
+    private val tailSupplier: (Long, Long) -> InputStream?,
+  ) : InputStream() {
+    private var cursor = requestOffset
+    private val requestEndExclusive = if (requestLength > 0L) requestOffset + requestLength else Long.MAX_VALUE
+    private var tailStream: InputStream? = null
+    private var tailOpened = false
+    private var closed = false
+
+    override fun read(): Int {
+      val single = ByteArray(1)
+      val n = read(single, 0, 1)
+      return if (n == 1) single[0].toInt() and 0xFF else -1
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+      if (closed || len == 0) return if (closed) -1 else 0
+      val totalRemaining = requestEndExclusive - cursor
+      if (totalRemaining <= 0L) return -1
+
+      val cachedRemaining = segment.endExclusive - cursor
+      if (cachedRemaining > 0L) {
+        val toCopy = minOf(len.toLong(), totalRemaining, cachedRemaining).toInt()
+        val srcPos = (cursor - segment.startOffset).toInt()
+        System.arraycopy(segment.bytes, srcPos, b, off, toCopy)
+        cursor += toCopy
+        return toCopy
+      }
+
+      if (!tailOpened) {
+        tailOpened = true
+        tailStream = tailSupplier(cursor, totalRemaining)
+      }
+      val tail = tailStream ?: return -1
+      val maxRead = minOf(len.toLong(), totalRemaining).toInt()
+      val n = tail.read(b, off, maxRead)
+      if (n > 0) cursor += n
+      return n
+    }
+
+    override fun close() {
+      if (!closed) {
+        closed = true
+        runCatching { tailStream?.close() }
+        tailStream = null
       }
     }
   }

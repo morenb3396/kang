@@ -106,6 +106,14 @@ object NetworkStreamingScreen : Screen {
   @OptIn(ExperimentalMaterial3Api::class)
   @Composable
   override fun Content() {
+    xyz.mpv.rex.kang.catalog.ProvideActiveThumbnailPage(key = "home_streaming") {
+      ContentBody()
+    }
+  }
+
+  @OptIn(ExperimentalMaterial3Api::class)
+  @Composable
+  private fun ContentBody() {
     val backstack = LocalBackStack.current
     val context = LocalContext.current
     val viewModel: NetworkStreamingViewModel =
