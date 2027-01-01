@@ -3,6 +3,7 @@ package xyz.mpv.rex.ui.browser
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.Build
+import android.widget.Toast
 import androidx.core.view.WindowCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -21,6 +22,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -59,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -67,6 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -86,7 +90,11 @@ import xyz.mpv.rex.kang.ui.KangShortsScreen
 import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerDefaults
 import xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerStateManager
 import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.KangLiquidBottomTab
+import xyz.mpv.rex.ui.theme.KangLiquidBottomTabs
+import xyz.mpv.rex.ui.theme.LocalKangChromeBackdrop
 import xyz.mpv.rex.ui.theme.LocalKangGlassMode
+import xyz.mpv.rex.ui.theme.LocalKangLayerBackdrop
 import xyz.mpv.rex.ui.theme.kangAmbientBackground
 import xyz.mpv.rex.ui.theme.kangGlass
 import xyz.mpv.rex.ui.theme.recordKangBackdrop
@@ -143,6 +151,9 @@ object MainScreen : Screen {
   // Track when permission denied screen is showing to hide FAB
   private val _isPermissionDenied = MutableStateFlow(false)
   val isPermissionDenied = _isPermissionDenied.asStateFlow()
+
+  private val _isShortsTabActive = MutableStateFlow(false)
+  val isShortsTabActive = _isShortsTabActive.asStateFlow()
   
   /**
    * Update selection state and navigation bar visibility
@@ -215,29 +226,51 @@ object MainScreen : Screen {
       }
     }
 
-    // Intercept back button when on Shorts tab to return to Home or previous tab
+    // Back gesture behavior:
+    // - On any non-Home tab (History / Favorites / Settings / Shorts), a single back swipe jumps straight back to Home.
+    // - On Home, require two back swipes within 2 seconds to exit the app, preventing accidental exits.
     val shortsIdx = visibleTabs.indexOfFirst { it.id == "shorts" }
-    val homeIdx = visibleTabs.indexOfFirst { it.id == "home" }
-    androidx.activity.compose.BackHandler(enabled = shortsIdx != -1 && selectedTab == shortsIdx) {
-      val targetTab = when {
-        previousTab != shortsIdx && previousTab in visibleTabs.indices -> previousTab
-        homeIdx != -1 -> homeIdx
-        else -> visibleTabs.indices.firstOrNull { it != shortsIdx } ?: 0
+    val homeIdx = visibleTabs.indexOfFirst { it.id == "home" }.coerceAtLeast(0)
+    val context = LocalContext.current
+    val backstack = xyz.mpv.rex.ui.utils.LocalBackStack.current
+    var lastExitSwipeMs by remember { mutableLongStateOf(0L) }
+    val isAtMainRoot = backstack.lastOrNull() == MainScreen
+    androidx.activity.compose.BackHandler(enabled = isAtMainRoot) {
+      if (selectedTab != homeIdx) {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        lastExitSwipeMs = 0L
+        selectedTab = homeIdx
+      } else {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastExitSwipeMs <= 2_000L) {
+          lastExitSwipeMs = 0L
+          (context as? Activity)?.finish()
+        } else {
+          lastExitSwipeMs = now
+          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          Toast.makeText(context, "再滑一次退出应用", Toast.LENGTH_SHORT).show()
+        }
       }
-      selectedTab = targetTab
     }
 
     // Shared state (across the app) collected reactively via StateFlow
     val hideNavigationBar by _shouldHideNavigationBar.collectAsState()
     val glassEnabled = LocalKangGlassMode.current != KangGlassMode.Off
+    val ambientBackdrop = rememberKangBackdrop()
     val navigationBackdrop = rememberKangBackdrop()
     val isShortsTab = shortsIdx != -1 && selectedTab == shortsIdx
-    // The native video surface already has its own presentation path.
-    val frostNavigation = glassEnabled && !hideNavigationBar && !isShortsTab && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // Enable live Kyant0 AGSL Liquid Glass refraction on the floating dock (on Shorts keep dark glass without capturing native SurfaceView).
+    val frostNavigation = glassEnabled && !hideNavigationBar && !isShortsTab && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     // Force light-on-dark system bar icons on the immersive black Shorts tab, and restore on leave.
     val view = LocalView.current
     val themeIsLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    DisposableEffect(isShortsTab) {
+      _isShortsTabActive.value = isShortsTab
+      onDispose {
+        if (isShortsTab) _isShortsTabActive.value = false
+      }
+    }
     DisposableEffect(isShortsTab, themeIsLight, view) {
       val window = (view.context as? Activity)?.window
       if (window != null) {
@@ -276,6 +309,7 @@ object MainScreen : Screen {
     Scaffold(
       modifier = Modifier.fillMaxSize().then(if (isShortsTab) Modifier.background(Color.Black) else Modifier),
       containerColor = if (isShortsTab) Color.Black else Color.Transparent,
+      contentColor = if (isShortsTab) Color.White else MaterialTheme.colorScheme.onBackground,
       bottomBar = {
         // Animated bottom navigation bar with slide animations
         AnimatedVisibility(
@@ -298,126 +332,63 @@ object MainScreen : Screen {
               label = "navActiveAccent",
             )
             val inactiveTint by animateColorAsState(
-              targetValue = if (isShortsTab) Color.White.copy(alpha = 0.56f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+              targetValue = if (isShortsTab) Color.White.copy(alpha = 0.62f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
               animationSpec = tween(200),
               label = "navInactiveTint",
             )
             Box(Modifier.fillMaxWidth().then(barFrame), contentAlignment = Alignment.Center) {
-              val dockContent: @Composable () -> Unit = {
-                BoxWithConstraints(
+              if (glassEnabled) {
+                KangLiquidBottomTabs(
+                  selectedTabIndex = { selectedTab },
+                  onTabSelected = { index ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (selectedTab == index) {
+                      _scrollToTopRequest.tryEmit(visibleTabs[index].id)
+                    } else {
+                      selectedTab = index
+                    }
+                  },
+                  tabsCount = visibleTabs.size,
+                  backdrop = navigationBackdrop.layer.takeIf { frostNavigation },
+                  darkOverride = isShortsTab,
                   modifier = Modifier
-                    .fillMaxWidth()
-                    .height(60.dp)
-                    .padding(horizontal = 8.dp),
+                    .widthIn(max = 540.dp)
+                    .fillMaxWidth(),
                 ) {
-                  val count = visibleTabs.size.coerceAtLeast(1)
-                  val slotWidth = maxWidth / count
-                  val indicatorWidth = 20.dp
-                  val indicatorOffset by animateDpAsState(
-                    targetValue = slotWidth * selectedTab + (slotWidth - indicatorWidth) / 2f,
-                    animationSpec = spring(
-                      dampingRatio = 0.80f,
-                      stiffness = Spring.StiffnessMedium,
-                    ),
-                    label = "navIndicatorOffset",
-                  )
-                  Box(
-                    modifier = Modifier
-                      .align(Alignment.BottomStart)
-                      .offset(x = indicatorOffset, y = (-5).dp)
-                      .width(indicatorWidth)
-                      .height(3.dp)
-                      .background(activeAccent, CircleShape),
-                  )
-                  Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    visibleTabs.forEachIndexed { index, tab ->
-                      val isSelected = selectedTab == index
-                      val interactionSource = remember { MutableInteractionSource() }
-                      val pressed by interactionSource.collectIsPressedAsState()
-                      val tint by animateColorAsState(
-                        targetValue = if (isSelected) activeAccent else inactiveTint,
-                        animationSpec = tween(durationMillis = 180),
-                        label = "navTabTint",
+                  visibleTabs.forEachIndexed { index, tab ->
+                    val isSelected = selectedTab == index
+                    val tint by animateColorAsState(
+                      targetValue = if (isSelected) activeAccent else inactiveTint,
+                      animationSpec = tween(durationMillis = 160),
+                      label = "navLiquidTabTint",
+                    )
+                    KangLiquidBottomTab(
+                      onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (selectedTab == index) {
+                          _scrollToTopRequest.tryEmit(tab.id)
+                        } else {
+                          selectedTab = index
+                        }
+                      },
+                      modifier = Modifier.semantics { selected = isSelected },
+                    ) {
+                      Icon(
+                        imageVector = tab.icon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(21.dp),
                       )
-                      val scale by animateFloatAsState(
-                        targetValue = when {
-                          pressed -> 0.90f
-                          isSelected -> 1.07f
-                          else -> 1f
-                        },
-                        animationSpec = spring(
-                          dampingRatio = Spring.DampingRatioMediumBouncy,
-                          stiffness = Spring.StiffnessMedium,
-                        ),
-                        label = "navTabScale",
+                      Text(
+                        text = tab.label,
+                        color = tint,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                       )
-                      val lift by animateDpAsState(
-                        targetValue = if (isSelected) (-1).dp else 0.dp,
-                        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                        label = "navTabLift",
-                      )
-                      Column(
-                        modifier = Modifier
-                          .weight(1f)
-                          .fillMaxHeight()
-                          .semantics { selected = isSelected }
-                          .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            role = Role.Tab,
-                          ) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            if (selectedTab == index) {
-                              _scrollToTopRequest.tryEmit(tab.id)
-                            } else {
-                              selectedTab = index
-                            }
-                          }
-                          .padding(bottom = 5.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-                      ) {
-                        Icon(
-                          imageVector = tab.icon,
-                          contentDescription = null,
-                          tint = tint,
-                          modifier = Modifier
-                            .size(22.dp)
-                            .offset(y = lift)
-                            .graphicsLayer {
-                              scaleX = scale
-                              scaleY = scale
-                            },
-                        )
-                        Text(
-                          text = tab.label,
-                          color = tint,
-                          style = MaterialTheme.typography.labelSmall,
-                          fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                      }
                     }
                   }
-                }
-              }
-              if (glassEnabled) {
-                Box(
-                  modifier = Modifier
-                    .widthIn(max = 560.dp)
-                    .fillMaxWidth()
-                    .kangGlass(
-                      shape = RoundedCornerShape(30.dp),
-                      base = if (isShortsTab) Color(0xFF141418) else MaterialTheme.colorScheme.surfaceContainer,
-                      backdrop = navigationBackdrop.takeIf { frostNavigation },
-                      darkSurface = isShortsTab,
-                    ),
-                ) {
-                  dockContent()
                 }
               } else {
                 Surface(
@@ -426,8 +397,53 @@ object MainScreen : Screen {
                   tonalElevation = if (isShortsTab) 0.dp else 2.dp,
                 ) {
                   Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
-                    Box(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
-                      dockContent()
+                    Row(
+                      modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
+                        .height(62.dp)
+                        .padding(horizontal = 6.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      visibleTabs.forEachIndexed { index, tab ->
+                        val isSelected = selectedTab == index
+                        val tint = if (isSelected) activeAccent else inactiveTint
+                        Column(
+                          modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .semantics { selected = isSelected }
+                            .clickable(
+                              interactionSource = remember { MutableInteractionSource() },
+                              indication = null,
+                              role = Role.Tab,
+                            ) {
+                              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                              if (selectedTab == index) {
+                                _scrollToTopRequest.tryEmit(tab.id)
+                              } else {
+                                selectedTab = index
+                              }
+                            },
+                          horizontalAlignment = Alignment.CenterHorizontally,
+                          verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                        ) {
+                          Icon(
+                            imageVector = tab.icon,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(21.dp),
+                          )
+                          Text(
+                            text = tab.label,
+                            color = tint,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                          )
+                        }
+                      }
                     }
                   }
                 }
@@ -436,10 +452,21 @@ object MainScreen : Screen {
           }
         }
     ) { _ ->
-      val recordBackdrop = if (frostNavigation) Modifier.recordKangBackdrop(navigationBackdrop) else Modifier
+      val recordDockBackdrop = if (frostNavigation) Modifier.recordKangBackdrop(navigationBackdrop) else Modifier
       val rootBg = if (isShortsTab) Modifier.background(Color.Black) else Modifier.kangAmbientBackground()
-      Box(modifier = Modifier.fillMaxSize().then(recordBackdrop).then(rootBg)) {
-        AnimatedContent(
+      Box(modifier = Modifier.fillMaxSize().then(recordDockBackdrop)) {
+        // Non-recursive sibling ambient aurora backdrop recorded for ALL scrolling cards on every tab!
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .recordKangBackdrop(ambientBackdrop)
+            .then(rootBg),
+        )
+        CompositionLocalProvider(
+          LocalKangLayerBackdrop provides ambientBackdrop.layer.takeUnless { isShortsTab },
+          LocalKangChromeBackdrop provides ambientBackdrop.layer.takeUnless { isShortsTab },
+        ) {
+          AnimatedContent(
           targetState = selectedTab,
           transitionSpec = {
             val slideDistance = with(density) { 48.dp.roundToPx() }
@@ -510,6 +537,7 @@ object MainScreen : Screen {
               visibleTabs[targetTab].content()
             }
           }
+        }
         }
       }
     }

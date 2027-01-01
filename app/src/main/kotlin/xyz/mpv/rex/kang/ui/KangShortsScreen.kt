@@ -40,8 +40,10 @@ import xyz.mpv.rex.kang.recording.WatchedVideo
 import xyz.mpv.rex.kang.recording.mpvIsShowingMovingVideo
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.aspectRatio
@@ -78,14 +80,21 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.snapshotFlow
 import xyz.mpv.rex.domain.network.SmbMediaReference
 import xyz.mpv.rex.domain.recentlyplayed.repository.RecentlyPlayedRepository
+import xyz.mpv.rex.kang.catalog.KangHiddenMediaStore
+import xyz.mpv.rex.kang.catalog.KangVideoCoverFilter
 import xyz.mpv.rex.kang.catalog.ProvideActiveThumbnailPage
 import xyz.mpv.rex.kang.catalog.ShortsMedia
 import xyz.mpv.rex.kang.catalog.ShortsIndex
 import xyz.mpv.rex.kang.catalog.ShortsIndexRoot
+import xyz.mpv.rex.kang.catalog.kangFilterVideoCovers
+import xyz.mpv.rex.kang.catalog.kangHiddenFolders
+import xyz.mpv.rex.kang.catalog.kangHiddenMedia
+import xyz.mpv.rex.kang.catalog.normalizeRemotePath
 import xyz.mpv.rex.kang.catalog.shortsFavorites
 import xyz.mpv.rex.kang.catalog.shortsRoots
 import xyz.mpv.rex.kang.player.ShortsPlaybackSession
 import xyz.mpv.rex.kang.player.ShortsPage
+import xyz.mpv.rex.kang.player.balanceShortsByFolder
 import xyz.mpv.rex.kang.player.mixShortsPages
 import xyz.mpv.rex.ui.browser.cards.SmbVideoPreview
 import androidx.compose.material.icons.filled.PlayArrow
@@ -118,6 +127,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -222,34 +232,37 @@ private fun ShortsDirectoryPicker(
     failed = entries == null
     folders = entries?.filter { it.isDirectory }?.sortedBy { it.name.lowercase() }
   }
-  AlertDialog(
+  xyz.mpv.rex.ui.theme.KangLiquidDialog(
     onDismissRequest = onDismiss,
-    title = { Text(server.name) },
-    text = {
-      Column {
-        Text("/$path")
-        if (path.isNotEmpty()) TextButton(onClick = { path = path.substringBeforeLast('/', "") }) { Text("上一级") }
-        when {
-          failed -> {
-            Text("无法读取此目录。请检查网络或目录权限。")
-            TextButton(onClick = { retry++ }) { Text("重试") }
-          }
-          folders == null -> CircularProgressIndicator()
-          else -> LazyColumn(Modifier.heightIn(max = 320.dp)) {
-            items(folders.orEmpty(), key = { it.path }) { folder ->
-              ListItem(
-                headlineContent = { Text(folder.name) },
-                leadingContent = { Icon(Icons.Default.Folder, contentDescription = null) },
-                modifier = Modifier.clickable { path = normalizeRemotePath(folder.path) },
-              )
-            }
+    title = server.name,
+    confirmLabel = "添加当前目录",
+    confirmEnabled = folders != null,
+    onConfirm = { onSelect(path) },
+    dismissLabel = "取消",
+    onDismissAction = onDismiss,
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Text("/$path", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+      if (path.isNotEmpty()) TextButton(onClick = { path = path.substringBeforeLast('/', "") }) { Text("上一级") }
+      when {
+        failed -> {
+          Text("无法读取此目录。请检查网络或目录权限。")
+          TextButton(onClick = { retry++ }) { Text("重试") }
+        }
+        folders == null -> CircularProgressIndicator()
+        else -> LazyColumn(Modifier.heightIn(max = 320.dp)) {
+          items(folders.orEmpty(), key = { it.path }) { folder ->
+            ListItem(
+              headlineContent = { Text(folder.name) },
+              leadingContent = { Icon(Icons.Default.Folder, contentDescription = null) },
+              colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+              modifier = Modifier.clickable { path = normalizeRemotePath(folder.path) },
+            )
           }
         }
       }
-    },
-    confirmButton = { TextButton(onClick = { onSelect(path) }, enabled = folders != null) { Text("添加当前目录") } },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-  )
+    }
+  }
 }
 
 private data class ShortsFeed(
@@ -333,8 +346,32 @@ private class KangShortsViewModel(
   private fun publish(media: List<ShortsMedia>, scanning: Boolean, message: String?) {
     val byReference = media.associateBy { it.reference }.toMutableMap()
     val retained = feed.value.media.mapNotNull { byReference.remove(it.reference) }
+    val newItems = byReference.values.toList()
+    if (retained.isEmpty()) {
+      val (newImages, newVideos) = newItems.partition { it.isImage }
+      val balancedVideos = balanceShortsByFolder(newVideos, Random.Default)
+      val balancedImages = balanceShortsByFolder(newImages, Random.Default)
+      val combined = ArrayList<ShortsMedia>(balancedVideos.size + balancedImages.size)
+      var vi = 0
+      var ii = 0
+      while (vi < balancedVideos.size || ii < balancedImages.size) {
+        if (vi < balancedVideos.size) combined.add(balancedVideos[vi++])
+        if (ii < balancedImages.size) combined.add(balancedImages[ii++])
+      }
+      feed.value = ShortsFeed(loading = false, scanning = scanning, media = combined, message = message)
+      return
+    }
     val firstUnseen = retained.indexOfFirst { it.reference == playbackSession.selected } + 1
-    val additions = byReference.values.shuffled().groupBy { (firstUnseen..retained.size).random() }
+    val (newImages, newVideos) = newItems.partition { it.isImage }
+    val balancedAdditions = balanceShortsByFolder(newVideos, Random.Default) +
+      balanceShortsByFolder(newImages, Random.Default)
+    val span = (retained.size - firstUnseen + 1).coerceAtLeast(1)
+    val additions = LinkedHashMap<Int, MutableList<ShortsMedia>>()
+    balancedAdditions.forEachIndexed { index, item ->
+      // Spread newly discovered balanced items evenly across the remaining unseen tail.
+      val slot = firstUnseen + ((index.toLong() * span) / balancedAdditions.size.coerceAtLeast(1)).toInt().coerceIn(0, span - 1)
+      additions.getOrPut(slot) { ArrayList() }.add(item)
+    }
     val mixed = buildList {
       retained.forEachIndexed { position, entry ->
         addAll(additions[position].orEmpty())
@@ -361,9 +398,24 @@ private fun KangShortsScreenBody() {
   val model = viewModel<KangShortsViewModel> { KangShortsViewModel(index, prefs) }
   val feed by model.feed.collectAsState()
   val filter by model.filter.collectAsState()
-  val pages = remember(feed.media, filter) {
-    if (filter == ShortsFilter.ALL) mixShortsPages(feed.media, Random(model.mixedOrderSeed))
-    else feed.media.filter(filter::includes).map { ShortsPage(it) }
+  val filterVideoCovers by remember(prefs) { prefs.kangFilterVideoCovers() }.collectAsState()
+  val hiddenMedia by remember(prefs) { prefs.kangHiddenMedia() }.collectAsState()
+  val hiddenFolders by remember(prefs) { prefs.kangHiddenFolders() }.collectAsState()
+  val filteredMedia = remember(feed.media, filterVideoCovers, hiddenMedia, hiddenFolders) {
+    val coverKeys = if (filterVideoCovers) {
+      KangVideoCoverFilter.detectVideoCoverImageKeys(feed.media.map { it.serverId to it.file.path })
+    } else {
+      emptySet()
+    }
+    feed.media.filter { item ->
+      val norm = normalizeRemotePath(item.file.path)
+      (!item.isImage || (item.serverId to norm) !in coverKeys) &&
+        !KangHiddenMediaStore.isHidden(item.serverId, item.file.path, hiddenMedia, hiddenFolders)
+    }
+  }
+  val pages = remember(filteredMedia, filter) {
+    if (filter == ShortsFilter.ALL) mixShortsPages(filteredMedia, Random(model.mixedOrderSeed))
+    else filteredMedia.filter(filter::includes).map { ShortsPage(it) }
   }
   val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
   val miniPlayer by koinInject<MiniPlayerStateManager>().state.collectAsState()
@@ -442,14 +494,18 @@ private fun ShortsToolbar(
     return
   }
 
-  // Dynamic Island-style liquid glass pill: expands smoothly on swipe to highlight the new item,
-  // then collapses up into a compact top capsule displaying the scrolling file name.
+  // Dynamic Island-style liquid glass pill: stays cleanly collapsed by default on every swipe;
+  // expands smoothly only when tapped or when the filter menu is open, then collapses back.
   var expandTrigger by remember { mutableIntStateOf(0) }
   var expanded by remember { mutableStateOf(false) }
-  LaunchedEffect(fileName, expandTrigger, menuOpen) {
+  LaunchedEffect(fileName) {
+    if (!menuOpen) expanded = false
+  }
+  LaunchedEffect(expandTrigger, menuOpen) {
+    if (expandTrigger == 0 && !menuOpen) return@LaunchedEffect
     expanded = true
     if (!menuOpen) {
-      delay(1_600)
+      delay(2_600)
       expanded = false
     }
   }
@@ -686,6 +742,20 @@ private fun ShortsPager(
   val initialPage = remember(feedPages) { indexOfSelection() }
   val pager = rememberPagerState(initialPage = initialPage) { feedPages.size }
   val favorites by model.favorites.collectAsState()
+  val prefs = koinInject<PreferenceStore>()
+  val haptic = LocalHapticFeedback.current
+  var hiddenToast by remember { mutableStateOf<HiddenToastState?>(null) }
+  var hiddenToastNonce by remember { mutableIntStateOf(0) }
+  val shatterController = rememberTelegramShatterController()
+
+  LaunchedEffect(hiddenToast?.nonce, hiddenToast?.folderHiddenKey) {
+    val activeToast = hiddenToast ?: return@LaunchedEffect
+    delay(3_400L)
+    if (hiddenToast?.nonce == activeToast.nonce && hiddenToast?.folderHiddenKey == activeToast.folderHiddenKey) {
+      hiddenToast = null
+    }
+  }
+
   val currentIndex = pager.settledPage.coerceIn(feedPages.indices)
   val current = feedPages[currentIndex].media
   val reference = current.reference
@@ -693,6 +763,21 @@ private fun ShortsPager(
   val toggleFavorite: () -> Unit = {
     val saved = model.favorites.get()
     model.favorites.set(if (favoriteKey in saved) saved - favoriteKey else saved + favoriteKey)
+  }
+  val hideCurrentMedia: () -> Unit = {
+    val target = current
+    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    shatterController.shatter {
+      val uri = KangHiddenMediaStore.hideMedia(prefs, target.serverId, target.file.path)
+      val folderPath = KangHiddenMediaStore.parentFolderPathOf(target.file.path)
+      hiddenToast = HiddenToastState(
+        nonce = ++hiddenToastNonce,
+        serverId = target.serverId,
+        filePath = target.file.path,
+        hiddenUri = uri,
+        folderPath = folderPath,
+      )
+    }
   }
   val latestFeed by androidx.compose.runtime.rememberUpdatedState(feedPages)
   DisposableEffect(pager, model) {
@@ -722,7 +807,13 @@ private fun ShortsPager(
   var headerHeight by remember { mutableIntStateOf(0) }
   val topControlPadding = with(LocalDensity.current) { headerHeight.toDp() } + 4.dp
 
-  Box(Modifier.fillMaxSize().background(Color.Black).clipToBounds()) {
+  TelegramShatterHost(
+    controller = shatterController,
+    modifier = Modifier
+      .fillMaxSize()
+      .background(Color.Black)
+      .clipToBounds(),
+  ) {
     val pages: @Composable (Int?, Modifier, Boolean) -> Unit = { livePage, gestures, canScroll ->
       VerticalPager(
         state = pager,
@@ -753,6 +844,7 @@ private fun ShortsPager(
         topControlPadding = topControlPadding,
         favorite = favoriteKey in favorites,
         onFavorite = toggleFavorite,
+        onHideMedia = hideCurrentMedia,
         resumeSeconds = { model.playbackSession.positionFor(reference) },
         onPosition = { model.playbackSession.savePosition(reference, it) },
         pages = pages,
@@ -760,7 +852,13 @@ private fun ShortsPager(
     } else {
       pages(null, Modifier, !photoFraming.isZoomed && !photoTransforming)
       if (active && !pager.isScrollInProgress) {
-        ShortsFavorite(favoriteKey in favorites, "图片", toggleFavorite, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp))
+        ShortsFavorite(
+          favorite = favoriteKey in favorites,
+          mediaLabel = "图片",
+          onClick = toggleFavorite,
+          onLongClick = hideCurrentMedia,
+          modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
+        )
         if (photoFraming.isZoomed) {
           androidx.compose.material3.FilledTonalButton(
             onClick = { photoFraming = ShortsFraming() },
@@ -774,16 +872,53 @@ private fun ShortsPager(
       modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { headerHeight = it.height },
       fileName = current.file.name,
     )
+    KangHiddenActionToastBar(
+      state = hiddenToast,
+      onHideFolder = { toast ->
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val key = KangHiddenMediaStore.hideFolder(prefs, toast.serverId, toast.folderPath)
+        hiddenToast = toast.copy(nonce = ++hiddenToastNonce, folderHiddenKey = key)
+      },
+      onUndo = { toast ->
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        toast.folderHiddenKey?.let { KangHiddenMediaStore.unhideFolder(prefs, it) }
+        KangHiddenMediaStore.unhideMedia(prefs, toast.hiddenUri)
+        hiddenToast = null
+      },
+      onDismiss = { hiddenToast = null },
+      pillAlignment = Alignment.BottomCenter,
+      pillModifier = Modifier.padding(bottom = if (!current.isImage) 92.dp else 22.dp),
+    )
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ShortsFavorite(favorite: Boolean, mediaLabel: String, onClick: () -> Unit, modifier: Modifier) {
+private fun ShortsFavorite(
+  favorite: Boolean,
+  mediaLabel: String,
+  onClick: () -> Unit,
+  onLongClick: () -> Unit,
+  modifier: Modifier,
+) {
   val shape = MaterialTheme.shapes.extraLarge
-  Surface(modifier.kangGlass(shape, Color(0xFF14131D), darkSurface = true), color = Color.Transparent, shape = shape, contentColor = Color.White) {
-    IconButton(onClick = onClick) {
-      Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (favorite) "取消收藏$mediaLabel" else "收藏$mediaLabel")
-    }
+  Box(
+    modifier = modifier
+      .size(48.dp)
+      .kangGlass(shape, Color(0xFF14131D), darkSurface = true, emphasized = true)
+      .clip(shape)
+      .combinedClickable(
+        role = androidx.compose.ui.semantics.Role.Button,
+        onClick = onClick,
+        onLongClick = onLongClick,
+      ),
+    contentAlignment = Alignment.Center,
+  ) {
+    Icon(
+      imageVector = if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+      contentDescription = if (favorite) "取消收藏$mediaLabel，长按不再出现" else "收藏$mediaLabel，长按不再出现",
+      tint = if (favorite) Color(0xFFFF4D6D) else Color.White,
+    )
   }
 }
 
@@ -797,6 +932,7 @@ private fun ShortsVideoPlayer(
   topControlPadding: Dp,
   favorite: Boolean,
   onFavorite: () -> Unit,
+  onHideMedia: () -> Unit,
   resumeSeconds: () -> Double,
   onPosition: (Double) -> Unit,
   pages: @Composable (Int?, Modifier, Boolean) -> Unit,
@@ -919,14 +1055,14 @@ private fun ShortsVideoPlayer(
             if (total != null) duration = total
             position = elapsed
             latestPositionCallback(elapsed)
-            playing = recording.isRunning && !scrubbing && !playbackFailed && mpvIsShowingMovingVideo()
+            playing = !scrubbing && !playbackFailed && mpvIsShowingMovingVideo()
           }
         }
-        recording.reportPlayback(playbackOwner, watched.takeIf { playing }, (position * 1000).toLong())
+        recording.reportVideoPlayback(playbackOwner, watched.takeIf { playing }, (position * 1000).toLong())
         delay(250)
       }
     } finally {
-      recording.reportPlayback(playbackOwner, null)
+      recording.reportVideoPlayback(playbackOwner, null)
     }
   }
 
@@ -1071,7 +1207,7 @@ private fun ShortsVideoPlayer(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      ShortsFavorite(favorite, "视频", onFavorite, Modifier)
+      ShortsFavorite(favorite, "视频", onFavorite, onHideMedia, Modifier)
       xyz.mpv.rex.kang.player.ShortsQuickMemoryButton(
         videoKey = watched.uri,
         currentPositionSeconds = { position },

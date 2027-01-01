@@ -17,8 +17,8 @@ android {
     applicationId = "com.kang.player"
     minSdk = 26
     targetSdk = 36
-    versionCode = 256
-    versionName = "2.7.99"
+    versionCode = 257
+    versionName = "2.8.0"
 
     vectorDrawables {
       useSupportLibrary = true
@@ -221,6 +221,7 @@ dependencies {
   implementation(libs.lazycolumnscrollbar)
   implementation(libs.reorderable)
   implementation(libs.compose.markdown)
+  implementation(libs.kyant.backdrop)
 
   // Unit Testing
   testImplementation(libs.junit)

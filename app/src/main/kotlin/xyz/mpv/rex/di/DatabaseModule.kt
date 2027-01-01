@@ -800,7 +800,11 @@ val DatabaseModule =
     single { xyz.mpv.rex.security.CredentialStore(androidContext()) }
     single { xyz.mpv.rex.kang.catalog.CatalogScanner(get()) }
     single { xyz.mpv.rex.kang.catalog.CatalogScanCoordinator(androidContext(), get(), get(), get()) }
-    single { xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader() }
+    single {
+      xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader(
+        diskCacheDir = java.io.File(androidContext().cacheDir, "kang_thumbs_v1"),
+      )
+    }
     single { xyz.mpv.rex.kang.catalog.ShortsIndex(get<MpvExDatabase>().shortsIndexDao(), get(), get()) }
 
     single {

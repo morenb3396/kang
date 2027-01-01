@@ -33,8 +33,14 @@ import androidx.compose.ui.unit.dp
 import xyz.mpv.rex.preferences.AppearancePreferences
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.ui.player.controls.LocalPlayerButtonsClickEvent
+import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.KangGlassTier
+import xyz.mpv.rex.ui.theme.LocalKangGlassMode
 import xyz.mpv.rex.ui.theme.controlColor
+import xyz.mpv.rex.ui.theme.kangGlass
+import xyz.mpv.rex.ui.theme.kangJellyScale
 import xyz.mpv.rex.ui.theme.spacing
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import org.koin.compose.koinInject
 
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,14 +63,16 @@ fun ControlsButton(
   isActive: Boolean = false,
 ) {
   val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
   val appearancePreferences = koinInject<AppearancePreferences>()
   val hideBackground by appearancePreferences.hidePlayerButtonsBackground.collectAsState()
-  val enableGlass by appearancePreferences.enableGlassPlayerControls.collectAsState()
+  val enableGlassPref by appearancePreferences.enableGlassPlayerControls.collectAsState()
+  val enableGlass = enableGlassPref || LocalKangGlassMode.current != KangGlassMode.Off
   val matchTheme by appearancePreferences.matchPlayerControlsToTheme.collectAsState()
   val inDock = LocalInControlsDock.current
   val clickEvent = LocalPlayerButtonsClickEvent.current
 
-  val buttonShape = if (inDock) RoundedCornerShape(14.dp) else RoundedCornerShape(12.dp)
+  val buttonShape = CircleShape
 
   val activeSurfaceColor = when {
     hideBackground -> Color.Transparent
@@ -121,23 +129,12 @@ fun ControlsButton(
   val border = if (isActive) activeBorderColor else normalBorderColor
 
   val glassModifier = if (enableGlass && !inDock && !hideBackground) {
-    Modifier.glassSurface(
+    Modifier.kangGlass(
       shape = buttonShape,
-      backgroundColor = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.05f),
-      borderColor = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.15f),
-      borderWidth = 1.dp,
-      outerShadowColor = Color.Black.copy(alpha = 0.00f),
-      outerShadowBlur = 0.dp,
-      outerShadowOffsetX = 0.dp,
-      outerShadowOffsetY = 0.dp,
-      innerHighlightColor = Color.White.copy(alpha = 0.35f),
-      innerHighlightBlur = 5.dp,
-      innerHighlightOffsetX = (-2).dp,
-      innerHighlightOffsetY = (-2).dp,
-      innerShadowColor = Color.Black.copy(alpha = 0.35f),
-      innerShadowBlur = 5.dp,
-      innerShadowOffsetX = 2.dp,
-      innerShadowOffsetY = 2.dp
+      base = if (isActive) MaterialTheme.colorScheme.primary else Color(0xFF141824),
+      emphasized = true,
+      darkSurface = true,
+      tier = KangGlassTier.Chrome,
     )
   } else {
     Modifier
@@ -146,6 +143,7 @@ fun ControlsButton(
   Surface(
     modifier =
       modifier
+        .kangJellyScale(pressed = pressed, targetScale = 0.89f)
         .then(glassModifier)
         .clip(buttonShape)
         .combinedClickable(
@@ -164,17 +162,22 @@ fun ControlsButton(
           indication = ripple(),
         ),
     shape = buttonShape,
-    color = surfaceColor,
-    contentColor = contentColor,
+    color = if (enableGlass && !inDock && !hideBackground) Color.Transparent else surfaceColor,
+    contentColor = if (enableGlass) (color ?: Color.White) else contentColor,
     tonalElevation = 0.dp,
     shadowElevation = 0.dp,
-    border = border,
+    border = if (enableGlass && !inDock && !hideBackground) null else border,
   ) {
     Box(modifier = Modifier.fillMaxSize()) {
       Icon(
         imageVector = icon,
         contentDescription = title,
-        tint = if (hideBackground && isActive) normalContentColor else contentColor,
+        tint = when {
+          color != null -> color
+          hideBackground && isActive -> normalContentColor
+          enableGlass -> if (isActive) MaterialTheme.colorScheme.primary else Color.White
+          else -> contentColor
+        },
         modifier =
           Modifier
             .padding(MaterialTheme.spacing.smaller)
@@ -205,8 +208,10 @@ fun ControlsGroup(
 ) {
   val appearancePreferences = koinInject<AppearancePreferences>()
   val hideBackground by appearancePreferences.hidePlayerButtonsBackground.collectAsState()
-  val enableGlass by appearancePreferences.enableGlassPlayerControls.collectAsState()
+  val enableGlassPref by appearancePreferences.enableGlassPlayerControls.collectAsState()
+  val enableGlass = enableGlassPref || LocalKangGlassMode.current != KangGlassMode.Off
   val matchTheme by appearancePreferences.matchPlayerControlsToTheme.collectAsState()
+  val resolvedShape = if (enableGlass) CircleShape else shape
 
   val surfaceColor = when {
     hideBackground -> Color.Transparent
@@ -230,23 +235,12 @@ fun ControlsGroup(
   )
 
   val glassModifier = if (enableGlass && !hideBackground) {
-    Modifier.glassSurface(
-      shape = shape,
-      backgroundColor = Color.White.copy(alpha = 0.05f),
-      borderColor = Color.White.copy(alpha = 0.15f),
-      borderWidth = 1.dp,
-      outerShadowColor = Color.Black.copy(alpha = 0.00f),
-      outerShadowBlur = 0.dp,
-      outerShadowOffsetX = 0.dp,
-      outerShadowOffsetY = 0.dp,
-      innerHighlightColor = Color.White.copy(alpha = 0.35f),
-      innerHighlightBlur = 5.dp,
-      innerHighlightOffsetX = (-2).dp,
-      innerHighlightOffsetY = (-2).dp,
-      innerShadowColor = Color.Black.copy(alpha = 0.35f),
-      innerShadowBlur = 5.dp,
-      innerShadowOffsetX = 2.dp,
-      innerShadowOffsetY = 2.dp
+    Modifier.kangGlass(
+      shape = resolvedShape,
+      base = Color(0xFF141824),
+      emphasized = true,
+      darkSurface = true,
+      tier = KangGlassTier.Chrome,
     )
   } else {
     Modifier
@@ -265,9 +259,9 @@ fun ControlsGroup(
         modifier = modifier
           .height(42.dp)
           .then(glassModifier),
-        shape = shape,
+        shape = resolvedShape,
         color = surfaceColor,
-        contentColor = contentColor,
+        contentColor = if (enableGlass) Color.White else contentColor,
         border = borderColor,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,

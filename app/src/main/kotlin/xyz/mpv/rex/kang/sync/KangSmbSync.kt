@@ -18,6 +18,9 @@ import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkProtocol
 import xyz.mpv.rex.domain.network.SmbMediaReference
 import xyz.mpv.rex.domain.network.smbShareName
+import xyz.mpv.rex.kang.catalog.KangHiddenMediaStore
+import xyz.mpv.rex.kang.catalog.kangHiddenFolders
+import xyz.mpv.rex.kang.catalog.kangHiddenMedia
 import xyz.mpv.rex.kang.catalog.normalizeRemotePath
 import xyz.mpv.rex.kang.catalog.shortsFavorites
 import xyz.mpv.rex.kang.server.KangMangaProgressStore
@@ -104,6 +107,8 @@ data class KangSyncPayload(
   val favoriteDirectories: List<KangSyncFileEntry> = emptyList(),
   val pinnedFolders: List<KangSyncPinnedFolder> = emptyList(),
   val mangaProgress: List<KangSyncMangaProgress> = emptyList(),
+  val hiddenMedia: List<KangSyncFileEntry> = emptyList(),
+  val hiddenFolders: List<KangSyncFileEntry> = emptyList(),
 )
 
 enum class KangSyncMode {
@@ -217,6 +222,14 @@ internal object KangSyncCodec {
       }
     }
 
+    val mergedHiddenMedia = linkedMapOf<String, KangSyncFileEntry>()
+    remote.hiddenMedia.forEach { mergedHiddenMedia[it.identityKey] = it }
+    local.hiddenMedia.forEach { mergedHiddenMedia[it.identityKey] = it }
+
+    val mergedHiddenFolders = linkedMapOf<String, KangSyncFileEntry>()
+    remote.hiddenFolders.forEach { mergedHiddenFolders[it.identityKey] = it }
+    local.hiddenFolders.forEach { mergedHiddenFolders[it.identityKey] = it }
+
     return KangSyncPayload(
       schemaVersion = KANG_SYNC_SCHEMA_VERSION,
       updatedAtMs = nowMs,
@@ -225,6 +238,8 @@ internal object KangSyncCodec {
       favoriteDirectories = mergedDirs.values.sortedBy { it.path.lowercase() },
       pinnedFolders = mergedPins.values.sortedByDescending { it.pinnedAtMs },
       mangaProgress = mergedManga.values.sortedByDescending { it.updatedAtMs },
+      hiddenMedia = mergedHiddenMedia.values.sortedBy { it.path.lowercase() },
+      hiddenFolders = mergedHiddenFolders.values.sortedBy { it.path.lowercase() },
     )
   }
 }
@@ -409,6 +424,30 @@ object KangSmbSyncEngine {
       .distinct()
       .joinToString(" ")
 
+    val hiddenMediaList = prefs.kangHiddenMedia().get().mapNotNull { rawUri ->
+      val ref = SmbMediaReference.fromUri(Uri.parse(rawUri)) ?: return@mapNotNull null
+      val conn = connById[ref.connectionId] ?: return@mapNotNull null
+      val norm = normalizeRemotePath(ref.path)
+      KangSyncFileEntry(
+        shareKey = KangSyncCodec.shareKeyOf(conn),
+        shareName = conn.smbShareName,
+        path = norm,
+        fileName = norm.substringAfterLast('/'),
+      )
+    }.distinctBy { it.identityKey }.sortedBy { it.path.lowercase() }
+
+    val hiddenFolderList = prefs.kangHiddenFolders().get().mapNotNull { rawKey ->
+      val (serverId, folderPath) = KangHiddenMediaStore.parseFolderKey(rawKey) ?: return@mapNotNull null
+      val conn = connById[serverId] ?: return@mapNotNull null
+      val norm = normalizeRemotePath(folderPath)
+      KangSyncFileEntry(
+        shareKey = KangSyncCodec.shareKeyOf(conn),
+        shareName = conn.smbShareName,
+        path = norm,
+        fileName = norm.substringAfterLast('/').ifBlank { conn.name },
+      )
+    }.distinctBy { it.identityKey }.sortedBy { it.path.lowercase() }
+
     return KangSyncPayload(
       schemaVersion = KANG_SYNC_SCHEMA_VERSION,
       updatedAtMs = System.currentTimeMillis(),
@@ -417,6 +456,8 @@ object KangSmbSyncEngine {
       favoriteDirectories = favDirs,
       pinnedFolders = pinned,
       mangaProgress = mangaList,
+      hiddenMedia = hiddenMediaList,
+      hiddenFolders = hiddenFolderList,
     )
   }
 
@@ -513,6 +554,36 @@ object KangSmbSyncEngine {
       val encodedManga = KangMangaProgressStore.encode(mangaMap)
       if (prefs.kangMangaProgressJson().get() != encodedManga) {
         prefs.kangMangaProgressJson().set(encodedManga)
+      }
+
+      // 5. Hidden media ("不再出现")
+      val mappedHiddenMedia = linkedSetOf<String>()
+      if (!overwrite) {
+        mappedHiddenMedia.addAll(prefs.kangHiddenMedia().get())
+      }
+      for (entry in payload.hiddenMedia) {
+        val conn = KangSyncCodec.resolveConnection(entry.shareKey, entry.shareName, smbConnections, preferredServerId)
+          ?: continue
+        mappedHiddenMedia.add(KangHiddenMediaStore.canonicalMediaUri(conn.id, entry.path))
+      }
+      val hiddenMediaPref = prefs.kangHiddenMedia()
+      if (hiddenMediaPref.get() != mappedHiddenMedia) {
+        hiddenMediaPref.set(mappedHiddenMedia)
+      }
+
+      // 6. Hidden folders
+      val mappedHiddenFolders = linkedSetOf<String>()
+      if (!overwrite) {
+        mappedHiddenFolders.addAll(prefs.kangHiddenFolders().get())
+      }
+      for (entry in payload.hiddenFolders) {
+        val conn = KangSyncCodec.resolveConnection(entry.shareKey, entry.shareName, smbConnections, preferredServerId)
+          ?: continue
+        mappedHiddenFolders.add(KangHiddenMediaStore.folderKey(conn.id, entry.path))
+      }
+      val hiddenFoldersPref = prefs.kangHiddenFolders()
+      if (hiddenFoldersPref.get() != mappedHiddenFolders) {
+        hiddenFoldersPref.set(mappedHiddenFolders)
       }
     } finally {
       isApplyingRemote = false

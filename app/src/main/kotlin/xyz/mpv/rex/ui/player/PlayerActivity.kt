@@ -31,7 +31,9 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.background
 import androidx.compose.runtime.collectAsState
+import xyz.mpv.rex.preferences.preference.collectAsState
 import androidx.compose.runtime.getValue
 import kotlinx.coroutines.runBlocking
 import xyz.mpv.rex.kang.recording.FlightClockOverlay
@@ -622,8 +624,10 @@ class PlayerActivity :
     @Suppress("DEPRECATION")
     overridePendingTransition(android.R.anim.fade_in, 0)
     super.onCreate(savedInstanceState)
+    applyPlayerPrivacyWindowFlags(privacyPreferences.enabled.get())
     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     setContentView(binding.root)
+    runCatching { player.setSecure(false) }
 
     pendingIntentExtras = true
     // The headless controller may retain MPV idle after its mini player is closed. Always take
@@ -1195,35 +1199,46 @@ class PlayerActivity :
   }
 
   private val flightRecording: FlightRecording by inject()
+  private val privacyPreferences: xyz.mpv.rex.preferences.PrivacyPreferences by inject()
+  private val privacyCurtain by lazy(LazyThreadSafetyMode.NONE) {
+    xyz.mpv.rex.kang.ui.KangPrivacyCurtain(this)
+  }
+
+  private fun applyPlayerPrivacyWindowFlags(enabled: Boolean) {
+    privacyCurtain.prepareWindowForRecentsPrivacy()
+    runCatching { player.setSecure(false) }
+    if (!enabled) {
+      privacyCurtain.hide()
+    }
+  }
 
   private fun monitorFlightPlayback() {
     val power = getSystemService(PowerManager::class.java)
     val owner = Any()
     lifecycleScope.launch {
-      flightRecording.clock.collectLatest { state ->
-        if (state == null || state.pausedMs != null) return@collectLatest
-        try {
-          while (isActive) {
-            val visible = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
-              (isInPictureInPictureMode && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
-            val media = if (visible && power.isInteractive &&
-              isReady && mpvInitialized && !player.isExiting && !viewModel.isLoadingFile.value &&
-              !viewModel.isGestureSeeking.value && MPVLifecycleLock.isNativeInitialized && mpvIsShowingMovingVideo()
-            ) {
-              flightPlaybackReference(
-                MPVLib.getPropertyString("path"),
-                viewModel.playlistManager.getCurrentUri() ?: extractUriFromIntent(intent),
-              )
-            } else null
-            val positionMs = if (media != null) {
-              MPVLib.getPropertyDouble("time-pos")?.takeIf { it.isFinite() && it >= 0 }?.let { (it * 1000).toLong() }
-            } else null
-            flightRecording.reportPlayback(owner, media, positionMs)
-            delay(200)
-          }
-        } finally {
-          flightRecording.reportPlayback(owner, null)
+      try {
+        while (isActive) {
+          val state = flightRecording.clock.value
+          val isPausedFlight = state != null && state.pausedMs != null
+          val visible = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+            (isInPictureInPictureMode && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+          val media = if (!isPausedFlight && visible && power.isInteractive &&
+            isReady && mpvInitialized && !player.isExiting && !viewModel.isLoadingFile.value &&
+            !viewModel.isGestureSeeking.value && MPVLifecycleLock.isNativeInitialized && mpvIsShowingMovingVideo()
+          ) {
+            flightPlaybackReference(
+              MPVLib.getPropertyString("path"),
+              viewModel.playlistManager.getCurrentUri() ?: extractUriFromIntent(intent),
+            )
+          } else null
+          val positionMs = if (media != null) {
+            MPVLib.getPropertyDouble("time-pos")?.takeIf { it.isFinite() && it >= 0 }?.let { (it * 1000).toLong() }
+          } else null
+          flightRecording.reportVideoPlayback(owner, media, positionMs)
+          delay(200)
         }
+      } finally {
+        flightRecording.reportVideoPlayback(owner, null)
       }
     }
   }
@@ -1241,7 +1256,10 @@ class PlayerActivity :
             modifier = Modifier,
           )
           val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-          FlightClockOverlay(visible = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && !isInPictureInPictureMode)
+          FlightClockOverlay(
+            visible = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && !isInPictureInPictureMode,
+            showIdleTakeoff = true,
+          )
         }
       }
     }
@@ -1273,8 +1291,14 @@ class PlayerActivity :
 
   override fun onUserLeaveHint() {
     super.onUserLeaveHint()
+    val willPip = playerPreferences.autoPiPOnNavigation.get() && isReady && !isFinishing
+    val isInPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) isInPictureInPictureMode else false
+    if (privacyPreferences.enabled.get() && !isInPip && !willPip) {
+      privacyCurtain.show()
+      player.visibility = android.view.View.INVISIBLE
+    }
     // Use Android's automatic transition on Android 12+ for a smooth Home gesture.
-    if (playerPreferences.autoPiPOnNavigation.get() && isReady && !isFinishing) {
+    if (willPip) {
       miniPlayerStateManager.clearState()
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
         // Android 11 and below require explicit PiP entry.
@@ -1406,6 +1430,10 @@ class PlayerActivity :
     runCatching {
       val isInPip = isInPictureInPictureMode || pipController.isEnteringPip || pipController.wasInPipMode
       val isInMultiWindow = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) isInMultiWindowMode else false
+      if (privacyPreferences.enabled.get() && !isInPip) {
+        privacyCurtain.show()
+        player.visibility = android.view.View.INVISIBLE
+      }
       val isEnding = isUserFinishing || isFinishing
       val isAutoPipEnabled = playerPreferences.autoPiPOnNavigation.get()
       val isPipTargeted = isInPip || (isAutoPipEnabled && !isEnding)
@@ -1680,8 +1708,47 @@ class PlayerActivity :
     }
   }
 
+  override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+    super.onTopResumedActivityChanged(isTopResumedActivity)
+    val isInPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) isInPictureInPictureMode else false
+    if (isTopResumedActivity) {
+      privacyCurtain.hide()
+      if (player.visibility != android.view.View.VISIBLE) {
+        player.visibility = android.view.View.VISIBLE
+      }
+    } else if (privacyPreferences.enabled.get() && !isInPip) {
+      privacyCurtain.show()
+      player.visibility = android.view.View.INVISIBLE
+    }
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    val isInPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) isInPictureInPictureMode else false
+    privacyCurtain.onWindowFocusChanged(
+      hasFocus = hasFocus,
+      privacyEnabled = privacyPreferences.enabled.get(),
+      suppress = isInPip || pipController.isEnteringPip,
+      onShowExtra = {
+        if (player.visibility != android.view.View.INVISIBLE) {
+          player.visibility = android.view.View.INVISIBLE
+        }
+      },
+      onHideExtra = {
+        if (player.visibility != android.view.View.VISIBLE) {
+          player.visibility = android.view.View.VISIBLE
+        }
+      },
+    )
+  }
+
   override fun onResume() {
     super.onResume()
+    applyPlayerPrivacyWindowFlags(privacyPreferences.enabled.get())
+    privacyCurtain.hide()
+    if (player.visibility != android.view.View.VISIBLE) {
+      player.visibility = android.view.View.VISIBLE
+    }
     enableVideoAfterBackground()
     updateVolume()
   }

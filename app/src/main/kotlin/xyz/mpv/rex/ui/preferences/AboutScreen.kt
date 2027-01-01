@@ -110,8 +110,11 @@ object AboutScreen : Screen {
     }
 
     Scaffold(
+      containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
       topBar = {
         TopAppBar(
+          colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent, scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent),
           title = { 
             Text(
               text = stringResource(id = R.string.pref_about_title),
@@ -379,8 +382,11 @@ object LibrariesScreen : Screen {
   override fun Content() {
     val backstack = LocalBackStack.current
     Scaffold(
+      containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
       topBar = {
         TopAppBar(
+          colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent, scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent),
           title = { 
             Text(
               text = stringResource(id = R.string.pref_about_oss_libraries),

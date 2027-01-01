@@ -1,5 +1,8 @@
 package xyz.mpv.rex.ui.preferences.components
 
+import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.KangLiquidToggle
+import xyz.mpv.rex.ui.theme.LocalKangGlassMode
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -78,35 +81,44 @@ fun SwitchPreference(
         }
 
         Box {
-            Switch(
-                checked = value,
-                onCheckedChange = onValueChange,
-                enabled = enabled,
-                modifier = switchModifier,
-                thumbContent = {
-                    Crossfade(
-                        targetState = value,
-                        animationSpec = tween(durationMillis = 200),
-                        label = "SwitchIconAnimation"
-                    ) { isChecked ->
-                        if (isChecked) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(SwitchDefaults.IconSize),
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(SwitchDefaults.IconSize),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+            if (LocalKangGlassMode.current != KangGlassMode.Off) {
+                KangLiquidToggle(
+                    checked = value,
+                    onCheckedChange = onValueChange,
+                    enabled = enabled,
+                    modifier = switchModifier,
+                )
+            } else {
+                Switch(
+                    checked = value,
+                    onCheckedChange = onValueChange,
+                    enabled = enabled,
+                    modifier = switchModifier,
+                    thumbContent = {
+                        Crossfade(
+                            targetState = value,
+                            animationSpec = tween(durationMillis = 200),
+                            label = "SwitchIconAnimation"
+                        ) { isChecked ->
+                            if (isChecked) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
-                }
-            )
+                )
+            }
             if (!enabled && onDisabledClick != null) {
                 Box(
                     modifier = Modifier

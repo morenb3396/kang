@@ -88,6 +88,7 @@ object AppearancePreferencesScreen : Screen {
 
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
             topBar = {
                 TopAppBar(
                     colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(

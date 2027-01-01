@@ -65,8 +65,12 @@ import xyz.mpv.rex.kang.catalog.MediaKinds
 import xyz.mpv.rex.presentation.Screen
 import xyz.mpv.rex.repository.NetworkRepository
 import xyz.mpv.rex.ui.browser.networkstreaming.NetworkBrowserScreen
+import xyz.mpv.rex.ui.theme.KangGlassTier
+import xyz.mpv.rex.ui.theme.KangLiquidButton
 import xyz.mpv.rex.ui.theme.kangAmbientBackground
 import xyz.mpv.rex.ui.theme.kangGlass
+import xyz.mpv.rex.ui.theme.kangJellyClickable
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import xyz.mpv.rex.ui.utils.LocalBackStack
 import xyz.mpv.rex.ui.utils.navigateBack
 import xyz.mpv.rex.utils.media.MediaUtils
@@ -157,16 +161,24 @@ internal object KangGlobalSearchRoute : Screen {
 
     val totalIndexed = catalogDirs.size + indexedMedia.size
 
-    Box(Modifier.fillMaxSize().kangAmbientBackground()) {
+    xyz.mpv.rex.ui.theme.KangAmbientBackdropContainer {
       Scaffold(
         containerColor = Color.Transparent,
+        contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
         topBar = {
           TopAppBar(
             title = { Text("全局搜索", fontWeight = FontWeight.Bold) },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             navigationIcon = {
-              IconButton(onClick = { backstack.navigateBack() }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+              Box(
+                modifier = Modifier
+                  .padding(start = 10.dp, end = 6.dp)
+                  .size(40.dp)
+                  .kangGlass(CircleShape, emphasized = true, tier = KangGlassTier.Chrome)
+                  .kangJellyClickable(targetScale = 0.90f) { backstack.navigateBack() },
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", modifier = Modifier.size(20.dp))
               }
             },
           )
@@ -177,40 +189,59 @@ internal object KangGlobalSearchRoute : Screen {
             .fillMaxSize()
             .padding(padding),
         ) {
-          OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("搜索 NAS 中的视频、图片或文件夹…") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-              if (query.isNotEmpty()) {
-                IconButton(onClick = { query = "" }) {
-                  Icon(Icons.Filled.Close, contentDescription = "清空")
-                }
-              }
-            },
-            singleLine = true,
-            shape = CircleShape,
+          Box(
             modifier = Modifier
               .fillMaxWidth()
               .padding(horizontal = 16.dp, vertical = 4.dp)
-              .focusRequester(focusRequester),
-          )
+              .kangGlass(CircleShape, emphasized = true, tier = KangGlassTier.Chrome),
+          ) {
+            OutlinedTextField(
+              value = query,
+              onValueChange = { query = it },
+              placeholder = { Text("搜索 NAS 中的视频、图片或文件夹…") },
+              leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+              trailingIcon = {
+                if (query.isNotEmpty()) {
+                  IconButton(onClick = { query = "" }) {
+                    Icon(Icons.Filled.Close, contentDescription = "清空")
+                  }
+                }
+              },
+              singleLine = true,
+              shape = CircleShape,
+              colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent,
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester),
+            )
+          }
 
           Row(
             modifier = Modifier
               .fillMaxWidth()
               .horizontalScroll(rememberScrollState())
-              .padding(horizontal = 16.dp, vertical = 6.dp),
+              .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             GlobalSearchScope.entries.forEach { scope ->
-              FilterChip(
-                selected = scopeFilter == scope,
+              val selected = scopeFilter == scope
+              KangLiquidButton(
                 onClick = { scopeFilter = scope },
-                label = { Text(scope.label) },
-                shape = CircleShape,
-              )
+                tint = if (selected) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                height = 36.dp,
+              ) {
+                Text(
+                  text = scope.label,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                  color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                )
+              }
             }
           }
 

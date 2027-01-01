@@ -3,6 +3,7 @@ package xyz.mpv.rex.kang.recording
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -72,7 +73,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import xyz.mpv.rex.ui.theme.KangGlassTier
+import xyz.mpv.rex.ui.theme.KangLiquidButton
+import xyz.mpv.rex.ui.theme.KangLiquidDialog
 import xyz.mpv.rex.ui.theme.kangAmbientBackground
+import xyz.mpv.rex.ui.theme.kangGlass
+import xyz.mpv.rex.ui.theme.kangJellyClickable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -121,9 +127,12 @@ import xyz.mpv.rex.database.entities.RecentlyPlayedEntity
 import xyz.mpv.rex.domain.thumbnail.ThumbnailRepository
 import xyz.mpv.rex.ui.browser.recentlyplayed.toVideo
 import xyz.mpv.rex.domain.network.SmbMediaReference
+import xyz.mpv.rex.kang.catalog.LocalThumbnailPageToken
 import xyz.mpv.rex.kang.catalog.MediaKinds
 import xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader
+import xyz.mpv.rex.kang.catalog.ProvideActiveThumbnailPage
 import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
+import xyz.mpv.rex.kang.catalog.rememberIsActiveThumbnailPage
 import xyz.mpv.rex.kang.ui.KangImageItem
 import xyz.mpv.rex.kang.ui.openImageDeck
 import xyz.mpv.rex.kang.ui.openRecentMedia
@@ -550,7 +559,7 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
                       .background(accentColor.copy(alpha = activeDotAlpha), CircleShape),
                   )
                   Text(
-                    "起飞中",
+                    "飞行中",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -673,59 +682,101 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
   }
 }
 
-private enum class FlightClockVisual { Folded, Expanded, Confirming, Saving, Failed }
+private enum class FlightClockVisual { IdleFolded, IdleExpanded, Folded, Expanded, Confirming, Saving, Failed }
 
 @Composable
-internal fun FlightClockOverlay(visible: Boolean = true) {
+internal fun FlightClockOverlay(
+  visible: Boolean = true,
+  showIdleTakeoff: Boolean = false,
+) {
   val recording = koinInject<FlightRecording>()
+  val keepHistory by koinInject<PrivacyPreferences>().keepHistory.collectAsState()
   val clock by recording.clock.collectAsState()
-  var lastClock by remember { mutableStateOf(clock) }
-  if (clock != null) lastClock = clock
-  val activeVisible = visible && clock != null
+  val reminder by recording.reminder.collectAsState()
+  val context = LocalContext.current
 
-  val state = lastClock ?: return
+  LaunchedEffect(recording) {
+    recording.notices.collect { notice ->
+      Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  val activeReminder = reminder?.takeIf { clock == null && keepHistory && showIdleTakeoff }
+  LaunchedEffect(activeReminder?.nonce) {
+    val active = activeReminder ?: return@LaunchedEffect
+    delay(5_000L)
+    if (recording.reminder.value?.nonce == active.nonce) {
+      recording.dismissReminder(resetTracker = true)
+    }
+  }
+
+  val canShowIdle = showIdleTakeoff && keepHistory && clock == null
+  val activeVisible = visible && (clock != null || canShowIdle)
+  val isRunningState = clock != null
   val dock by recording.dock.collectAsState()
   val haptic = LocalHapticFeedback.current
   val coroutineScope = rememberCoroutineScope()
 
-  var now by remember(state.elapsedStart) { mutableStateOf(SystemClock.elapsedRealtime()) }
-  LaunchedEffect(state.elapsedStart, state.pausedMs, state.confirmUntil, activeVisible) {
+  var now by remember(clock?.elapsedStart) { mutableStateOf(SystemClock.elapsedRealtime()) }
+  LaunchedEffect(clock?.elapsedStart, clock?.pausedMs, clock?.confirmUntil, activeVisible) {
+    val activeClock = clock ?: return@LaunchedEffect
     if (!activeVisible) return@LaunchedEffect
-    while (state.pausedMs == null) {
+    while (activeClock.pausedMs == null) {
       now = SystemClock.elapsedRealtime()
-      delay(if (state.confirmUntil != null) 40L else 200L)
+      delay(if (activeClock.confirmUntil != null) 40L else 200L)
     }
   }
-  val elapsed = state.pausedMs ?: (now - state.elapsedStart).coerceAtLeast(0)
-  val confirmLeftMs = state.confirmUntil?.let { (it - now).coerceAtLeast(0L) }
+  val elapsed = clock?.let { it.pausedMs ?: (now - it.elapsedStart).coerceAtLeast(0) } ?: 0L
+  val confirmLeftMs = clock?.confirmUntil?.let { (it - now).coerceAtLeast(0L) }
   val remaining = confirmLeftMs?.let { ((it.coerceAtLeast(1L) + 999L) / 1000L) }
   val confirmFraction = confirmLeftMs?.let { (it / 3_000f).coerceIn(0f, 1f) } ?: 0f
 
-  var expanded by remember(state.elapsedStart) { mutableStateOf(false) }
-  var interactedAt by remember(state.elapsedStart) { mutableStateOf(0L) }
-  var isDragging by remember(state.elapsedStart) { mutableStateOf(false) }
-  var dragPosition by remember(state.elapsedStart) { mutableStateOf(Offset.Zero) }
-  val folded = !expanded && !state.saving && !state.saveFailed && state.confirmUntil == null && !isDragging
-  LaunchedEffect(expanded, interactedAt, state.confirmUntil, state.saving, state.saveFailed, isDragging) {
-    if (expanded && state.confirmUntil == null && !state.saving && !state.saveFailed && !isDragging) {
+  var expanded by remember { mutableStateOf(false) }
+  var interactedAt by remember { mutableStateOf(0L) }
+  var isDragging by remember { mutableStateOf(false) }
+  var dragPosition by remember { mutableStateOf(Offset.Zero) }
+
+  LaunchedEffect(clock?.elapsedStart) {
+    if (clock != null) {
+      expanded = true
+      interactedAt = SystemClock.elapsedRealtime()
+    } else {
+      expanded = false
+    }
+  }
+
+  // 45s reminder pops out the exact same sleek `✈ 起飞` square button (auto-folds after 5s).
+  val folded = !expanded &&
+    activeReminder == null &&
+    clock?.saving != true &&
+    clock?.saveFailed != true &&
+    clock?.confirmUntil == null &&
+    !isDragging
+
+  LaunchedEffect(expanded, interactedAt, clock?.confirmUntil, clock?.saving, clock?.saveFailed, isDragging, isRunningState) {
+    if (expanded && clock?.confirmUntil == null && clock?.saving != true && clock?.saveFailed != true && !isDragging) {
       delay(4_000)
       expanded = false
     }
   }
 
   val visualMode = when {
-    state.saving -> FlightClockVisual.Saving
-    state.saveFailed -> FlightClockVisual.Failed
+    clock == null && folded -> FlightClockVisual.IdleFolded
+    clock == null -> FlightClockVisual.IdleExpanded
+    clock!!.saving -> FlightClockVisual.Saving
+    clock!!.saveFailed -> FlightClockVisual.Failed
     remaining != null -> FlightClockVisual.Confirming
     folded -> FlightClockVisual.Folded
     else -> FlightClockVisual.Expanded
   }
   val description = when (visualMode) {
+    FlightClockVisual.IdleFolded -> "展开起飞按钮"
+    FlightClockVisual.IdleExpanded -> "点击开始起飞"
     FlightClockVisual.Saving -> "保存中"
     FlightClockVisual.Failed -> "点击重试"
     FlightClockVisual.Confirming -> "再点结束"
     FlightClockVisual.Folded -> "展开计时"
-    FlightClockVisual.Expanded -> "已用时 ${flightTime(elapsed)}"
+    FlightClockVisual.Expanded -> "飞行中 ${flightTime(elapsed)}"
   }
 
   val interactionSource = remember { MutableInteractionSource() }
@@ -744,9 +795,12 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
   )
 
   val modePop = remember { Animatable(1f) }
-  LaunchedEffect(visualMode) {
-    if (visualMode == FlightClockVisual.Confirming || visualMode == FlightClockVisual.Expanded) {
-      modePop.snapTo(0.88f)
+  LaunchedEffect(visualMode, activeReminder?.nonce) {
+    if (visualMode == FlightClockVisual.Confirming ||
+      visualMode == FlightClockVisual.Expanded ||
+      visualMode == FlightClockVisual.IdleExpanded
+    ) {
+      modePop.snapTo(0.86f)
       modePop.animateTo(
         targetValue = 1f,
         animationSpec = spring(
@@ -757,16 +811,23 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
     }
   }
 
-  val targetBoxSizeDp = when (visualMode) {
-    FlightClockVisual.Folded -> 48.dp
-    FlightClockVisual.Expanded -> 64.dp
+  val targetBoxWidthDp = when (visualMode) {
+    FlightClockVisual.IdleFolded, FlightClockVisual.Folded -> 48.dp
+    FlightClockVisual.IdleExpanded -> 62.dp
+    FlightClockVisual.Expanded -> 66.dp
     FlightClockVisual.Confirming -> 68.dp
     FlightClockVisual.Saving, FlightClockVisual.Failed -> 62.dp
   }
-  val boxSizeDp by animateDpAsState(
-    targetValue = targetBoxSizeDp,
+  val targetBoxHeightDp = targetBoxWidthDp
+  val boxWidthDp by animateDpAsState(
+    targetValue = targetBoxWidthDp,
     animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
-    label = "flightClockSize",
+    label = "flightClockWidth",
+  )
+  val boxHeightDp by animateDpAsState(
+    targetValue = targetBoxHeightDp,
+    animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
+    label = "flightClockHeight",
   )
 
   val breathTransition = rememberInfiniteTransition(label = "flightClockBreath")
@@ -793,30 +854,31 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
     val density = LocalDensity.current
     val width = with(density) { maxWidth.toPx() }
     val height = with(density) { maxHeight.toPx() }
-    val targetSide = with(density) { targetBoxSizeDp.toPx() }
+    val targetW = with(density) { targetBoxWidthDp.toPx() }
+    val targetH = with(density) { targetBoxHeightDp.toPx() }
     val edgeMargin = with(density) { 8.dp.toPx() }
-    val edgeRight = (width - targetSide - edgeMargin).coerceAtLeast(0f)
+    val edgeRight = (width - targetW - edgeMargin).coerceAtLeast(0f)
     val edgeLeft = edgeMargin.coerceAtMost(edgeRight)
     val top = minOf(with(density) { 66.dp.toPx() }, height * 0.18f)
-    val bottom = (height - targetSide - minOf(with(density) { 96.dp.toPx() }, height * 0.26f)).coerceAtLeast(top)
+    val bottom = (height - targetH - minOf(with(density) { 96.dp.toPx() }, height * 0.26f)).coerceAtLeast(top)
     val travel = bottom - top
     val onEnd = dock.substringBefore(':') != "start"
     val fraction = dock.substringAfter(':').toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.65f
     val y = top + travel * fraction
-    val center = (height - targetSide) / 2f
+    val center = (height - targetH) / 2f
     val reserved = with(density) { 38.dp.toPx() }
     fun avoidFavorite(proposedY: Float, end: Boolean): Float {
       if (!end || kotlin.math.abs(proposedY - center) >= reserved) return proposedY
       return (if (proposedY < center) center - reserved else center + reserved).coerceIn(top, bottom)
     }
 
-    val foldedX = if (onEnd) width - targetSide * 0.44f else -targetSide * 0.56f
+    val foldedX = if (onEnd) width - targetW * 0.44f else -targetW * 0.56f
     val expandedX = if (onEnd) edgeRight else edgeLeft
     val parked = Offset(expandedX, avoidFavorite(y, onEnd))
     val targetOffset = Offset(if (folded) foldedX else expandedX, parked.y)
 
-    val animOffset = remember(state.elapsedStart) { Animatable(targetOffset, Offset.VectorConverter) }
-    var initialized by remember(state.elapsedStart) { mutableStateOf(false) }
+    val animOffset = remember { Animatable(targetOffset, Offset.VectorConverter) }
+    var initialized by remember { mutableStateOf(false) }
     LaunchedEffect(targetOffset, isDragging) {
       if (isDragging) return@LaunchedEffect
       if (!initialized) {
@@ -832,7 +894,7 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
 
     val outerCorner by animateDpAsState(
       targetValue = when (visualMode) {
-        FlightClockVisual.Folded -> 10.dp
+        FlightClockVisual.IdleFolded, FlightClockVisual.Folded -> 10.dp
         FlightClockVisual.Confirming -> 22.dp
         else -> 20.dp
       },
@@ -877,15 +939,15 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
     ) {
       FlightGlass(
         shape = boxShape,
-        emphasized = visualMode == FlightClockVisual.Confirming,
+        emphasized = visualMode == FlightClockVisual.Confirming || activeReminder != null,
         modifier = Modifier
-          .size(boxSizeDp)
+          .size(width = boxWidthDp, height = boxHeightDp)
           .graphicsLayer {
             val totalScale = pressScale * modePop.value
             scaleX = totalScale
             scaleY = totalScale
           }
-          .pointerInput(state.elapsedStart, width, height, top, bottom) {
+          .pointerInput(width, height, top, bottom, targetW) {
             detectDragGestures(
               onDragStart = {
                 isDragging = true
@@ -897,7 +959,7 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
               },
               onDragEnd = {
                 val moved = dragPosition
-                val end = moved.x + targetSide / 2f >= width / 2f
+                val end = moved.x + targetW / 2f >= width / 2f
                 val snapped = avoidFavorite(moved.y, end)
                 recording.dock.set("${if (end) "end" else "start"}:${if (travel > 0f) (snapped - top) / travel else 0.65f}")
                 isDragging = false
@@ -906,7 +968,7 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
               onDrag = { change, amount ->
                 change.consume()
                 val next = Offset(
-                  (dragPosition.x + amount.x).coerceIn(0f, (width - targetSide).coerceAtLeast(0f)),
+                  (dragPosition.x + amount.x).coerceIn(0f, (width - targetW).coerceAtLeast(0f)),
                   (dragPosition.y + amount.y).coerceIn(top, bottom),
                 )
                 dragPosition = next
@@ -915,16 +977,38 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
             )
           }
           .clickable(
-            enabled = !state.saving,
+            enabled = clock?.saving != true,
             interactionSource = interactionSource,
             indication = null,
             role = Role.Button,
             onClickLabel = description,
           ) {
-            haptic.performHapticFeedback(
-              if (visualMode == FlightClockVisual.Confirming) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
-            )
-            if (folded) expanded = true else recording.tapClock()
+            when (visualMode) {
+              FlightClockVisual.IdleFolded -> {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                expanded = true
+              }
+              FlightClockVisual.IdleExpanded -> {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (activeReminder != null) {
+                  recording.startFromReminder()
+                } else {
+                  recording.start()
+                }
+              }
+              FlightClockVisual.Folded -> {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                expanded = true
+              }
+              FlightClockVisual.Confirming -> {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                recording.tapClock()
+              }
+              else -> {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                recording.tapClock()
+              }
+            }
             interactedAt = SystemClock.elapsedRealtime()
           }
           .semantics { contentDescription = description },
@@ -972,6 +1056,49 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
         ) { mode ->
           Box(Modifier.fillMaxSize()) {
             when (mode) {
+              FlightClockVisual.IdleFolded -> {
+                Icon(
+                  Icons.Default.Flight,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                  modifier = (if (onEnd) {
+                    Modifier.align(Alignment.CenterStart).padding(start = 5.dp)
+                  } else {
+                    Modifier.align(Alignment.CenterEnd).padding(end = 5.dp)
+                  })
+                    .size(17.dp)
+                    .graphicsLayer {
+                      rotationZ = if (onEnd) -45f else 45f
+                    },
+                )
+              }
+
+              FlightClockVisual.IdleExpanded -> {
+                Column(
+                  Modifier.align(Alignment.Center),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  Icon(
+                    Icons.Default.Flight,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier
+                      .size(20.dp)
+                      .graphicsLayer { rotationZ = 36f },
+                  )
+                  Text(
+                    "起飞",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                  )
+                }
+              }
+
               FlightClockVisual.Folded -> {
                 Icon(
                   Icons.Default.Flight,
@@ -1055,7 +1182,7 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
                 Column(
                   Modifier.align(Alignment.Center),
                   horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.spacedBy(3.dp),
+                  verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                   Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1066,16 +1193,14 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
                         .size(5.dp)
                         .background(accentColor.copy(alpha = breathAlpha), CircleShape),
                     )
-                    Icon(
-                      Icons.Default.Flight,
-                      null,
-                      tint = accentColor,
-                      modifier = Modifier
-                        .size(17.dp)
-                        .graphicsLayer {
-                          rotationZ = 45f
-                          translationY = planeHoverDy
-                        },
+                    Text(
+                      "飞行中",
+                      color = accentColor,
+                      fontSize = 10.sp,
+                      lineHeight = 12.sp,
+                      fontWeight = FontWeight.Bold,
+                      maxLines = 1,
+                      softWrap = false,
                     )
                   }
                   Text(
@@ -1104,6 +1229,14 @@ internal fun FlightClockOverlay(visible: Boolean = true) {
 internal object FlightRecordsRoute : Screen {
   @Composable
   override fun Content() {
+    ProvideActiveThumbnailPage(key = "flight_records") {
+      FlightRecordsRouteBody()
+    }
+  }
+}
+
+@Composable
+private fun FlightRecordsRouteBody() {
     val backStack = LocalBackStack.current
     val dao = koinInject<MpvExDatabase>().flightRecordDao()
     val keepHistory by koinInject<PrivacyPreferences>().keepHistory.collectAsState()
@@ -1131,13 +1264,20 @@ internal object FlightRecordsRoute : Screen {
         }
       }
     }
-  }
 }
 
 @Serializable
 internal data class FlightRecordRoute(val id: String) : Screen {
   @Composable
   override fun Content() {
+    ProvideActiveThumbnailPage(key = "flight_record:$id") {
+      FlightRecordRouteBody(id)
+    }
+  }
+}
+
+@Composable
+private fun FlightRecordRouteBody(id: String) {
     val backStack = LocalBackStack.current
     val context = LocalContext.current
     val database = koinInject<MpvExDatabase>()
@@ -1251,43 +1391,60 @@ internal data class FlightRecordRoute(val id: String) : Screen {
             }
           }
           item {
-            TextButton(onClick = { confirmDelete = true }, modifier = Modifier.padding(8.dp)) {
-              Text("删除记录", color = MaterialTheme.colorScheme.error)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+              KangLiquidButton(
+                onClick = { confirmDelete = true },
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text("删除记录", fontWeight = FontWeight.SemiBold, color = Color.White)
+              }
             }
           }
         }
       }
     }
     if (confirmDelete && keepHistory) {
-      AlertDialog(
+      KangLiquidDialog(
         onDismissRequest = { confirmDelete = false },
-        title = { Text("删除这条记录？") },
-        confirmButton = {
-          TextButton(onClick = {
-            confirmDelete = false
-            scope.launch {
-              try {
-                database.flightRecordDao().delete(id)
-                backStack.navigateBack()
-              } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-              } catch (_: Exception) {
-                message = "删除失败，请重试。"
-              }
+        title = "删除这条记录？",
+        confirmLabel = "删除",
+        confirmDestructive = true,
+        onConfirm = {
+          confirmDelete = false
+          scope.launch {
+            try {
+              database.flightRecordDao().delete(id)
+              backStack.navigateBack()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+              throw cancelled
+            } catch (_: Exception) {
+              message = "删除失败，请重试。"
             }
-          }) { Text("删除") }
+          }
         },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
-      )
+        dismissLabel = "取消",
+        onDismissAction = { confirmDelete = false },
+      ) {
+        Text(
+          "删除后无法恢复该次飞行记录。",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
     }
     message?.let { text ->
-      AlertDialog(
+      KangLiquidDialog(
         onDismissRequest = { message = null },
-        text = { Text(text) },
-        confirmButton = { TextButton(onClick = { message = null }) { Text("确定") } },
-      )
+        title = "提示",
+        confirmLabel = "确定",
+        onConfirm = { message = null },
+        dismissLabel = null,
+        onDismissAction = null,
+      ) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
     }
-  }
 }
 
 @Composable
@@ -1295,31 +1452,78 @@ private fun FlightVideoThumbnail(mediaUri: String?) {
   val repository = koinInject<ThumbnailRepository>()
   val network = koinInject<NetworkRepository>()
   val cache = koinInject<MemoryThumbnailLoader>()
+  val pageToken = LocalThumbnailPageToken.current
+  val isPageActive = rememberIsActiveThumbnailPage()
+  val connectionStatuses by network.connectionStatuses.collectAsState()
   val density = LocalDensity.current
   val width = with(density) { 104.dp.roundToPx() }
   val height = with(density) { 60.dp.roundToPx() }
-  val bitmap by produceState<android.graphics.Bitmap?>(null, mediaUri, width, height) {
-    value = null
-    if (mediaUri != null) {
-      val reference = SmbMediaReference.fromUri(Uri.parse(mediaUri))
-      if (reference != null && MediaKinds.isImage(reference.path)) {
-        val key = "flight_img:${reference.connectionId}:320:${reference.path}"
-        value = cache.get(key) ?: withContext(Dispatchers.IO) {
-          val conn = network.getConnectionById(reference.connectionId) ?: return@withContext null
+  val parsedRef = remember(mediaUri) { mediaUri?.let { SmbMediaReference.fromUri(Uri.parse(it)) } }
+  val isOnline = parsedRef?.connectionId?.let { connectionStatuses[it]?.isConnected } == true
+  val dim = maxOf(width, height, 320)
+
+  val initialCached = remember(mediaUri, parsedRef, dim) {
+    if (parsedRef != null) {
+      if (MediaKinds.isImage(parsedRef.path)) {
+        cache.get("flight_img:${parsedRef.connectionId}:320:${parsedRef.path}")
+      } else {
+        repository.getThumbnailViaProxyFromMemory(parsedRef.connectionId, parsedRef.path, dim)
+      }
+    } else null
+  }
+  var bitmap by remember(mediaUri, dim) { mutableStateOf(initialCached) }
+
+  LaunchedEffect(mediaUri, parsedRef, width, height, dim, isOnline, isPageActive) {
+    if (bitmap != null || mediaUri == null) return@LaunchedEffect
+    if (parsedRef != null) {
+      if (MediaKinds.isImage(parsedRef.path)) {
+        val key = "flight_img:${parsedRef.connectionId}:320:${parsedRef.path}"
+        cache.getOrLoadFromDisk(key)?.let {
+          bitmap = it
+          return@LaunchedEffect
+        }
+        if (!isPageActive) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+          val conn = network.getConnectionById(parsedRef.connectionId) ?: return@withContext null
           try {
-            loadSmbImageBitmap(network, conn, reference.path, 320).also { cache.put(key, it) }
+            loadSmbImageBitmap(network, conn, parsedRef.path, 320, pageToken = pageToken)
           } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
           } catch (_: Exception) {
             null
           }
         }
-      } else {
-        val video = withContext(Dispatchers.IO) {
-          RecentlyPlayedEntity(filePath = mediaUri, fileName = Uri.parse(mediaUri).lastPathSegment.orEmpty(), timestamp = 0).toVideo()
+        if (loaded != null) {
+          cache.putAndPersist(key, loaded)
+          bitmap = loaded
         }
-        value = repository.getThumbnail(video, width, height)
+      } else {
+        if (!isPageActive) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+          val conn = network.getConnectionById(parsedRef.connectionId) ?: return@withContext null
+          val name = parsedRef.path.substringAfterLast('/').ifBlank { "video.mp4" }
+          repository.getThumbnailViaProxy(
+            path = parsedRef.path,
+            name = name,
+            size = -1L,
+            connection = conn,
+            dimension = dim,
+            pageToken = pageToken,
+          )
+        }
+        if (loaded != null) {
+          bitmap = loaded
+        }
       }
+    } else {
+      val video = withContext(Dispatchers.IO) {
+        RecentlyPlayedEntity(
+          filePath = mediaUri,
+          fileName = Uri.parse(mediaUri).lastPathSegment.orEmpty(),
+          timestamp = 0,
+        ).toVideo()
+      }
+      repository.getThumbnail(video, width, height)?.let { bitmap = it }
     }
   }
   Box(
@@ -1327,7 +1531,7 @@ private fun FlightVideoThumbnail(mediaUri: String?) {
       .background(MaterialTheme.colorScheme.surfaceContainerHighest),
     contentAlignment = Alignment.Center,
   ) {
-    bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+    bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
       ?: Icon(Icons.Default.PlayArrow, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
   }
 }
@@ -1336,16 +1540,24 @@ private fun FlightVideoThumbnail(mediaUri: String?) {
 @Composable
 private fun FlightRecordsScaffold(title: String, content: @Composable (PaddingValues) -> Unit) {
   val backStack = LocalBackStack.current
-  Box(Modifier.fillMaxSize().kangAmbientBackground()) {
+  xyz.mpv.rex.ui.theme.KangAmbientBackdropContainer {
     Scaffold(
       containerColor = Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
       topBar = {
         TopAppBar(
           title = { Text(title, fontWeight = FontWeight.Bold) },
           colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
           navigationIcon = {
-            IconButton(onClick = { backStack.navigateBack() }) {
-              Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
+            Box(
+              modifier = Modifier
+                .padding(start = 10.dp, end = 6.dp)
+                .size(40.dp)
+                .kangGlass(CircleShape, emphasized = true, tier = KangGlassTier.Chrome)
+                .kangJellyClickable(targetScale = 0.90f) { backStack.navigateBack() },
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", modifier = Modifier.size(20.dp))
             }
           },
         )

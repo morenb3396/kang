@@ -93,7 +93,9 @@ import xyz.mpv.rex.kang.ui.openImageDeck
 import xyz.mpv.rex.kang.ui.openRecentMedia
 import xyz.mpv.rex.kang.ui.rememberHomeBannerState
 import xyz.mpv.rex.preferences.preference.PreferenceStore
+import xyz.mpv.rex.ui.theme.KangGlassTier
 import xyz.mpv.rex.ui.theme.kangGlass
+import xyz.mpv.rex.ui.theme.kangJellyClickable
 import org.koin.compose.koinInject
 import xyz.mpv.rex.ui.utils.LocalBackStack
 import xyz.mpv.rex.ui.utils.navigateBack
@@ -159,6 +161,7 @@ object NetworkStreamingScreen : Screen {
 
     Scaffold(
       containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
         topBar = {
           BrowserTopBar(
             title = "首页",
@@ -195,33 +198,41 @@ object NetworkStreamingScreen : Screen {
                   )
                 }
               }
-              IconButton(
-                onClick = {
-                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                  backstack.add(KangGlobalSearchRoute)
-                },
-                modifier = Modifier.padding(horizontal = 2.dp),
+              Box(
+                modifier = Modifier
+                  .padding(horizontal = 4.dp)
+                  .size(40.dp)
+                  .kangGlass(CircleShape, emphasized = true, tier = KangGlassTier.Chrome)
+                  .kangJellyClickable(targetScale = 0.90f) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    backstack.add(KangGlobalSearchRoute)
+                  },
+                contentAlignment = Alignment.Center,
               ) {
                 Icon(
                   Icons.Filled.Search,
                   contentDescription = "全局搜索",
-                  modifier = Modifier.size(24.dp),
-                  tint = MaterialTheme.colorScheme.secondary,
+                  modifier = Modifier.size(20.dp),
+                  tint = MaterialTheme.colorScheme.onSurface,
                 )
               }
-              IconButton(
-                onClick = {
-                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                  if (backstack.lastOrNull() == MainScreen) MainScreen.requestSettings()
-                  else backstack.add(xyz.mpv.rex.kang.ui.KangSettingsRoute)
-                },
-                modifier = Modifier.padding(horizontal = 2.dp),
+              Box(
+                modifier = Modifier
+                  .padding(start = 4.dp, end = 10.dp)
+                  .size(40.dp)
+                  .kangGlass(CircleShape, emphasized = true, tier = KangGlassTier.Chrome)
+                  .kangJellyClickable(targetScale = 0.90f) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (backstack.lastOrNull() == MainScreen) MainScreen.requestSettings()
+                    else backstack.add(xyz.mpv.rex.kang.ui.KangSettingsRoute)
+                  },
+                contentAlignment = Alignment.Center,
               ) {
                 Icon(
                   Icons.Filled.Settings,
                   contentDescription = stringResource(R.string.settings),
-                  modifier = Modifier.size(24.dp),
-                  tint = MaterialTheme.colorScheme.secondary,
+                  modifier = Modifier.size(20.dp),
+                  tint = MaterialTheme.colorScheme.onSurface,
                 )
               }
             },
@@ -290,8 +301,9 @@ object NetworkStreamingScreen : Screen {
                     Box(
                       modifier = Modifier
                         .widthIn(min = 136.dp, max = 210.dp)
-                        .kangGlass(RoundedCornerShape(20.dp))
-                        .clickable {
+                        .kangGlass(RoundedCornerShape(20.dp), tier = KangGlassTier.Card)
+                        .clip(RoundedCornerShape(20.dp))
+                        .kangJellyClickable(targetScale = 0.96f) {
                           haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                           backstack.add(NetworkBrowserScreen(server.id, server.name, folder.path))
                         }

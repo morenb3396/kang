@@ -92,11 +92,17 @@ import xyz.mpv.rex.database.MpvExDatabase
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkProtocol
 import xyz.mpv.rex.domain.network.SmbMediaReference
+import xyz.mpv.rex.kang.catalog.KangHiddenMediaStore
+import xyz.mpv.rex.kang.catalog.KangVideoCoverFilter
 import xyz.mpv.rex.kang.catalog.MediaKinds
 import xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader
 import xyz.mpv.rex.kang.catalog.ShortsIndex
 import xyz.mpv.rex.kang.catalog.friendlySmbImageError
+import xyz.mpv.rex.kang.catalog.kangFilterVideoCovers
+import xyz.mpv.rex.kang.catalog.kangHiddenFolders
+import xyz.mpv.rex.kang.catalog.kangHiddenMedia
 import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
+import xyz.mpv.rex.kang.catalog.normalizeRemotePath
 import xyz.mpv.rex.kang.catalog.shortsFavorites
 import xyz.mpv.rex.kang.recording.FlightRecording
 import xyz.mpv.rex.kang.recording.WatchedVideo
@@ -105,6 +111,8 @@ import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.repository.NetworkRepository
 import xyz.mpv.rex.ui.browser.MainScreen
 import xyz.mpv.rex.ui.theme.kangGlass
+import xyz.mpv.rex.ui.theme.recordKangBackdrop
+import xyz.mpv.rex.ui.theme.rememberKangBackdrop
 import kotlin.math.absoluteValue
 import kotlin.random.Random
 
@@ -151,7 +159,7 @@ internal class HomeBannerState {
 
   private val deckHistory = ArrayDeque<HomeBannerDeckSnapshot>()
 
-  private fun showHint(message: String) {
+  internal fun showHint(message: String) {
     statusHint = message
     statusHintNonce++
   }
@@ -260,6 +268,7 @@ internal fun rememberHomeBannerState(
   val database = koinInject<MpvExDatabase>()
   val repository = koinInject<NetworkRepository>()
   val shortsIndex = koinInject<ShortsIndex>()
+  val prefs = koinInject<PreferenceStore>()
   val state = HomeBannerSession.state
 
   val indexedMedia by remember(database) { database.shortsIndexDao().observeAllMedia() }
@@ -268,6 +277,9 @@ internal fun rememberHomeBannerState(
     .collectAsState(initial = emptySet())
   val observedConnections by remember(repository) { repository.getAllConnections() }
     .collectAsState(initial = null)
+  val filterVideoCovers by remember(prefs) { prefs.kangFilterVideoCovers() }.collectAsState()
+  val hiddenMedia by remember(prefs) { prefs.kangHiddenMedia() }.collectAsState()
+  val hiddenFolders by remember(prefs) { prefs.kangHiddenFolders() }.collectAsState()
 
   state.isScanning = false
   state.hasConfiguredDirs = configuredRoots.isNotEmpty()
@@ -280,14 +292,22 @@ internal fun rememberHomeBannerState(
     }
   }
 
-  LaunchedEffect(indexedMedia, observedConnections, configuredRoots) {
+  LaunchedEffect(indexedMedia, observedConnections, configuredRoots, filterVideoCovers, hiddenMedia, hiddenFolders) {
     val currentMedia = indexedMedia ?: return@LaunchedEffect
     val currentConnections = observedConnections ?: return@LaunchedEffect
     val connectionMap = currentConnections.associateBy { it.id }
     val builtPool = withContext(Dispatchers.IO) {
       if (configuredRoots.isEmpty()) return@withContext emptyList()
-      val rawPool = currentMedia.asSequence()
-        .filter { MediaKinds.isImage(it.name) && it.serverId in connectionMap }
+      val inServers = currentMedia.filter { it.serverId in connectionMap }
+      val coverKeys = if (filterVideoCovers) {
+        KangVideoCoverFilter.detectVideoCoverImageKeys(inServers.map { it.serverId to it.path })
+      } else {
+        emptySet()
+      }
+      val rawPool = inServers.asSequence()
+        .filter { MediaKinds.isImage(it.name) }
+        .filterNot { (it.serverId to normalizeRemotePath(it.path)) in coverKeys }
+        .filterNot { KangHiddenMediaStore.isHidden(it.serverId, it.path, hiddenMedia, hiddenFolders) }
         .distinctBy { it.serverId to it.path }
         .map { HomeBannerImage(it.serverId, it.path, it.name, it.lastModified) }
         .toList()
@@ -329,6 +349,18 @@ internal fun KangHomeImageCarousel(
   val haptic = LocalHapticFeedback.current
   val flightClock by recording.clock.collectAsState()
   val connectionMap = remember(connections) { connections.associateBy { it.id } }
+  var hiddenToast by remember { mutableStateOf<HiddenToastState?>(null) }
+  var hiddenToastNonce by remember { mutableIntStateOf(0) }
+  val shatterController = rememberTelegramShatterController()
+  val carouselBackdrop = xyz.mpv.rex.ui.theme.rememberKangBackdrop()
+
+  LaunchedEffect(hiddenToast?.nonce, hiddenToast?.folderHiddenKey) {
+    val active = hiddenToast ?: return@LaunchedEffect
+    delay(3_400L)
+    if (hiddenToast?.nonce == active.nonce && hiddenToast?.folderHiddenKey == active.folderHiddenKey) {
+      hiddenToast = null
+    }
+  }
 
   val bannerFlightOwner = remember { Any() }
   DisposableEffect(Unit) {
@@ -476,59 +508,74 @@ internal fun KangHomeImageCarousel(
       .height(214.dp)
       .kangGlass(shape = bannerShape, emphasized = true),
   ) {
-    HorizontalPager(
-      state = pagerState,
-      key = { page -> "${state.shuffleSeed}:$page" },
-      beyondViewportPageCount = 1,
+    TelegramShatterHost(
+      controller = shatterController,
       modifier = Modifier
         .fillMaxSize()
-        .clip(bannerShape),
-    ) { page ->
-      val deckIdx = Math.floorMod(page, deck.size)
-      val item = deck[deckIdx]
-      val connection = connectionMap[item.serverId]
-      val isActivePage = page == pagerState.currentPage
-      val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
-      val scale = 1f - (pageOffset.coerceIn(0f, 1f) * 0.06f)
-      val alpha = 1f - (pageOffset.coerceIn(0f, 1f) * 0.22f)
+        .clip(bannerShape)
+        .recordKangBackdrop(carouselBackdrop),
+    ) {
+      HorizontalPager(
+        state = pagerState,
+        key = { page -> "${state.shuffleSeed}:$page" },
+        beyondViewportPageCount = 1,
+        modifier = Modifier.fillMaxSize(),
+      ) { page ->
+        val deckIdx = Math.floorMod(page, deck.size)
+        val item = deck[deckIdx]
+        val connection = connectionMap[item.serverId]
+        val isActivePage = page == pagerState.currentPage
+        val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
+        val scale = 1f - (pageOffset.coerceIn(0f, 1f) * 0.06f)
+        val alpha = 1f - (pageOffset.coerceIn(0f, 1f) * 0.22f)
 
-      Box(
-        modifier = Modifier
-          .fillMaxSize()
-          .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-            this.alpha = alpha
-          }
-          .clickable(role = Role.Button) {
-            val viewerItems = deck.map { KangImageItem(it.serverId, it.path) }
-            onOpenDeck(viewerItems, deckIdx)
-          },
-      ) {
-        if (connection != null) {
-          BannerImageCanvas(
-            connection = connection,
-            image = item,
-            repository = repository,
-            isActivePage = isActivePage,
-            onLoadingChanged = { loading ->
-              if (isActivePage) state.activePageLoading = loading
-            },
-            modifier = Modifier.fillMaxSize(),
-          )
-        } else {
-          Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-          ) {
-            Icon(Icons.Default.BrokenImage, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-              "所属服务器未连接或已移除",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(top = 6.dp),
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+              scaleX = scale
+              scaleY = scale
+              this.alpha = alpha
+            }
+            .combinedClickable(
+              role = Role.Button,
+              onClick = {
+                val viewerItems = deck.map { KangImageItem(it.serverId, it.path) }
+                onOpenDeck(viewerItems, deckIdx)
+              },
+              onLongClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (state.shuffle(currentIndex = deckIdx)) {
+                  state.showHint("已刷新随心划图片")
+                }
+              },
+            ),
+        ) {
+          if (connection != null) {
+            BannerImageCanvas(
+              connection = connection,
+              image = item,
+              repository = repository,
+              isActivePage = isActivePage,
+              onLoadingChanged = { loading ->
+                if (isActivePage) state.activePageLoading = loading
+              },
+              modifier = Modifier.fillMaxSize(),
             )
+          } else {
+            Column(
+              modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.Center,
+            ) {
+              Icon(Icons.Default.BrokenImage, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(
+                "所属服务器未连接或已移除",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+              )
+            }
           }
         }
       }
@@ -555,49 +602,26 @@ internal fun KangHomeImageCarousel(
       }
     }
 
-    Row(
-      modifier = Modifier
-        .align(Alignment.TopCenter)
-        .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 10.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
+    val isCurrentFavorite = currentImage.uri in favorites
+    val favScale by animateFloatAsState(
+      targetValue = if (isCurrentFavorite) 1.14f else 1f,
+      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+      label = "bannerFavScale",
+    )
+
+    androidx.compose.runtime.CompositionLocalProvider(
+      xyz.mpv.rex.ui.theme.LocalKangLayerBackdrop provides carouselBackdrop.layer,
     ) {
       Row(
         modifier = Modifier
-          .clip(CircleShape)
-          .background(Color.Black.copy(alpha = 0.42f))
-          .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-          .padding(horizontal = 10.dp, vertical = 5.dp),
+          .align(Alignment.TopEnd)
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        if (flightClock != null) {
-          Box(
-            Modifier
-              .size(7.dp)
-              .background(MaterialTheme.colorScheme.primary, CircleShape),
-          )
-        }
-        Text(
-          text = if (flightClock != null) "随心划 · 计入起飞" else "随心划",
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.SemiBold,
-          color = Color.White,
-        )
-      }
-
-      val isCurrentFavorite = currentImage.uri in favorites
-      val favScale by animateFloatAsState(
-        targetValue = if (isCurrentFavorite) 1.14f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "bannerFavScale",
-      )
-
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         BannerGlassIconButton(
           icon = if (isCurrentFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-          contentDescription = if (isCurrentFavorite) "取消收藏" else "收藏图片",
+          contentDescription = if (isCurrentFavorite) "取消收藏，长按不再出现" else "收藏图片，长按不再出现",
           iconTint = if (isCurrentFavorite) Color(0xFFFF4D6D) else Color.White,
           iconScale = favScale,
           onClick = {
@@ -605,6 +629,21 @@ internal fun KangHomeImageCarousel(
             val existing = favoritesPref.get()
             val targetUri = currentImage.uri
             favoritesPref.set(if (targetUri in existing) existing - targetUri else existing + targetUri)
+          },
+          onLongClick = {
+            val target = currentImage
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            shatterController.shatter {
+              val uri = KangHiddenMediaStore.hideMedia(prefs, target.serverId, target.path)
+              val folderPath = KangHiddenMediaStore.parentFolderPathOf(target.path)
+              hiddenToast = HiddenToastState(
+                nonce = ++hiddenToastNonce,
+                serverId = target.serverId,
+                filePath = target.path,
+                hiddenUri = uri,
+                folderPath = folderPath,
+              )
+            }
           },
         )
         BannerGlassIconButton(
@@ -622,34 +661,24 @@ internal fun KangHomeImageCarousel(
           },
         )
       }
-    }
 
-    // Inline feedback pill explaining cooldown, loading guard, or small-pool notices.
-    AnimatedVisibility(
-      visible = state.statusHint != null,
-      enter = fadeIn(tween(160)) + slideInVertically(tween(180)) { -it / 2 },
-      exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { -it / 2 },
-      modifier = Modifier
-        .align(Alignment.TopCenter)
-        .padding(top = 50.dp, start = 20.dp, end = 20.dp),
-    ) {
-      val hint = state.statusHint.orEmpty()
-      Box(
-        modifier = Modifier
-          .clip(CircleShape)
-          .background(Color.Black.copy(alpha = 0.72f))
-          .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-          .padding(horizontal = 12.dp, vertical = 5.dp),
-      ) {
-        Text(
-          text = hint,
-          color = Color.White,
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.Medium,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
+      KangHiddenActionToastBar(
+        state = hiddenToast,
+        onHideFolder = { toast ->
+          haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+          val key = KangHiddenMediaStore.hideFolder(prefs, toast.serverId, toast.folderPath)
+          hiddenToast = toast.copy(nonce = ++hiddenToastNonce, folderHiddenKey = key)
+        },
+        onUndo = { toast ->
+          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          toast.folderHiddenKey?.let { KangHiddenMediaStore.unhideFolder(prefs, it) }
+          KangHiddenMediaStore.unhideMedia(prefs, toast.hiddenUri)
+          hiddenToast = null
+        },
+        onDismiss = { hiddenToast = null },
+        pillAlignment = Alignment.BottomCenter,
+        pillModifier = Modifier.padding(bottom = 38.dp),
+      )
     }
 
     Box(
@@ -725,10 +754,9 @@ private fun BannerGlassIconButton(
 ) {
   Box(
     modifier = Modifier
-      .size(34.dp)
+      .size(36.dp)
+      .kangGlass(CircleShape, Color(0xFF141722), darkSurface = true, emphasized = true)
       .clip(CircleShape)
-      .background(Color.Black.copy(alpha = if (enabled) 0.42f else 0.24f))
-      .border(0.8.dp, Color.White.copy(alpha = if (enabled) 0.24f else 0.12f), CircleShape)
       .then(
         if (onLongClick != null) {
           Modifier.combinedClickable(
@@ -778,6 +806,7 @@ private fun BannerImageCanvas(
 ) {
   val cache = koinInject<MemoryThumbnailLoader>()
   val pageToken = xyz.mpv.rex.kang.catalog.LocalThumbnailPageToken.current
+  val isScreenActive = xyz.mpv.rex.kang.catalog.rememberIsActiveThumbnailPage()
   var retry by remember(connection.id, image.path) { mutableIntStateOf(0) }
   val key = "banner:${connection.id}:1024:${image.lastModified}:${image.path}"
   // Bind state directly to (key, retry) so changing deck/page IMMEDIATELY clears any previous image's bitmap,
@@ -785,22 +814,28 @@ private fun BannerImageCanvas(
   var result by remember(key, retry) {
     mutableStateOf<Result<Bitmap>?>(if (retry == 0) cache.get(key)?.let { Result.success(it) } else null)
   }
-  LaunchedEffect(key, retry, isActivePage) {
+  LaunchedEffect(key, retry, isActivePage, isScreenActive) {
     if (result?.isSuccess == true) return@LaunchedEffect
     if (retry == 0) {
-      cache.get(key)?.let {
+      cache.getOrLoadFromDisk(key)?.let {
         result = Result.success(it)
         return@LaunchedEffect
       }
     }
+    if (!isScreenActive) return@LaunchedEffect
     // Slight stagger for off-screen neighbor pages so rapid shuffling doesn't saturate SMB permits.
     if (!isActivePage) {
       delay(160L)
     }
     result = null
     try {
-      val bitmap = loadSmbImageBitmap(repository, connection, image.path, 1024, pageToken = pageToken)
-      cache.put(key, bitmap)
+      val tier = if (isActivePage) {
+        xyz.mpv.rex.kang.catalog.ThumbnailTier.VISIBLE
+      } else {
+        xyz.mpv.rex.kang.catalog.ThumbnailTier.PREFETCH
+      }
+      val bitmap = loadSmbImageBitmap(repository, connection, image.path, 1024, pageToken = pageToken, tier = tier)
+      cache.putAndPersist(key, bitmap)
       result = Result.success(bitmap)
     } catch (e: CancellationException) {
       throw e

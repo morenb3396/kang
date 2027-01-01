@@ -1,6 +1,10 @@
 package xyz.mpv.rex.ui.browser.components
 
+import xyz.mpv.rex.ui.theme.KangGlassTier
 import xyz.mpv.rex.ui.theme.kangChromeColor
+import xyz.mpv.rex.ui.theme.kangGlass
+import xyz.mpv.rex.ui.theme.kangJellyClickable
+import androidx.compose.foundation.shape.CircleShape
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -233,13 +237,15 @@ private fun NormalTopBar(
     }
   }
 
+  val seamlessTopBar = xyz.mpv.rex.ui.theme.LocalKangGlassMode.current != xyz.mpv.rex.ui.theme.KangGlassMode.Off
   TopAppBar(
     colors = TopAppBarDefaults.topAppBarColors(
-      containerColor = kangChromeColor(if (MaterialTheme.colorScheme.background == Color.Black) {
-        Color.Black
+      containerColor = if (seamlessTopBar) {
+        Color.Transparent
       } else {
-        MaterialTheme.colorScheme.surfaceContainer
-      }),
+        MaterialTheme.colorScheme.background
+      },
+      scrolledContainerColor = Color.Transparent,
     ),
     title = {
       val titleModifier = Modifier
@@ -296,92 +302,92 @@ private fun NormalTopBar(
     },
     navigationIcon = {
       if (onBackClick != null) {
-        IconButton(
+        LiquidTopBarIconButton(
           onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onBackClick()
           },
-          modifier = Modifier.padding(horizontal = 2.dp),
+          modifier = Modifier.padding(start = 10.dp, end = 4.dp),
         ) {
           Icon(
             Icons.AutoMirrored.Filled.ArrowBack,
             contentDescription = stringResource(R.string.back),
-            modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurface,
           )
         }
       }
     },
     actions = {
       if (onPlayClick != null) {
-        IconButton(
+        LiquidTopBarIconButton(
           onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onPlayClick()
           },
-          modifier = Modifier.padding(horizontal = 2.dp),
+          modifier = Modifier.padding(horizontal = 4.dp),
         ) {
           Icon(
             Icons.Filled.PlayArrow,
             contentDescription = stringResource(R.string.play_recently_played_or_first),
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(21.dp),
             tint = MaterialTheme.colorScheme.primary,
           )
         }
       }
       if (onSearchClick != null) {
-        IconButton(
+        LiquidTopBarIconButton(
           onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onSearchClick()
           },
-          modifier = Modifier.padding(horizontal = 2.dp),
+          modifier = Modifier.padding(horizontal = 4.dp),
         ) {
           Icon(
             Icons.Filled.Search,
             contentDescription = stringResource(R.string.search_empty_title),
-            modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurface,
           )
         }
       }
       if (onSortClick != null) {
-        IconButton(
+        LiquidTopBarIconButton(
           onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onSortClick()
           },
-          modifier = Modifier.padding(horizontal = 2.dp),
+          modifier = Modifier.padding(horizontal = 4.dp),
         ) {
           Icon(
             Icons.Default.ViewComfy,
             contentDescription = stringResource(R.string.sort),
-            modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurface,
           )
         }
       }
       if (onSettingsClick != null) {
-        IconButton(
+        LiquidTopBarIconButton(
           onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onSettingsClick()
           },
-          modifier = Modifier.padding(horizontal = 2.dp),
+          modifier = Modifier.padding(horizontal = 4.dp),
         ) {
           Icon(
             Icons.Filled.Settings,
             contentDescription = stringResource(R.string.settings),
-            modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurface,
           )
         }
       }
       additionalActions()
       if (normalOverflowActions.isNotEmpty()) {
         var showNormalOverflowMenu by remember { mutableStateOf(false) }
-        Box(modifier = Modifier.padding(start = 0.dp, end = 4.dp)) {
-          IconButton(
+        Box(modifier = Modifier.padding(start = 4.dp, end = 10.dp)) {
+          LiquidTopBarIconButton(
             onClick = {
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               showNormalOverflowMenu = true
@@ -390,14 +396,15 @@ private fun NormalTopBar(
             Icon(
               Icons.Filled.MoreVert,
               contentDescription = stringResource(R.string.more_options),
-              modifier = Modifier.size(24.dp),
-              tint = MaterialTheme.colorScheme.secondary,
+              modifier = Modifier.size(20.dp),
+              tint = MaterialTheme.colorScheme.onSurface,
             )
           }
           DropdownMenu(
             expanded = showNormalOverflowMenu,
             onDismissRequest = { showNormalOverflowMenu = false },
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(22.dp),
+            containerColor = kangChromeColor(MaterialTheme.colorScheme.surfaceContainerHigh),
           ) {
             normalOverflowActions.forEach { action ->
               DropdownMenuItem(
@@ -422,6 +429,27 @@ private fun NormalTopBar(
     },
     modifier = modifier,
   )
+}
+
+@Composable
+private fun LiquidTopBarIconButton(
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  content: @Composable () -> Unit,
+) {
+  Box(
+    modifier = modifier
+      .size(40.dp)
+      .kangGlass(
+        shape = CircleShape,
+        emphasized = true,
+        tier = KangGlassTier.Chrome,
+      )
+      .kangJellyClickable(targetScale = 0.90f, onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    content()
+  }
 }
 
 /**
@@ -451,13 +479,15 @@ private fun SelectionTopBar(
   var showOverflowMenu by remember { mutableStateOf(false) }
   val haptic = LocalHapticFeedback.current
 
+  val seamlessTopBar = xyz.mpv.rex.ui.theme.LocalKangGlassMode.current != xyz.mpv.rex.ui.theme.KangGlassMode.Off
   TopAppBar(
     colors = TopAppBarDefaults.topAppBarColors(
-      containerColor = kangChromeColor(if (MaterialTheme.colorScheme.background == Color.Black) {
-        Color.Black
+      containerColor = if (seamlessTopBar) {
+        Color.Transparent
       } else {
-        MaterialTheme.colorScheme.surfaceContainer
-      }),
+        MaterialTheme.colorScheme.background
+      },
+      scrolledContainerColor = Color.Transparent,
     ),
     title = {
       Box {

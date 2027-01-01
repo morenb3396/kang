@@ -56,21 +56,26 @@ internal fun ShortsPhotoPage(
   val cache = koinInject<MemoryThumbnailLoader>()
   val history = koinInject<RecentlyPlayedRepository>()
   val pageToken = LocalThumbnailPageToken.current
+  val isPageActive = xyz.mpv.rex.kang.catalog.rememberIsActiveThumbnailPage()
   var retry by remember(media) { mutableIntStateOf(0) }
   val target = if (viewing) 2048 else 512
   val cacheKey = "${media.serverId}:$target:${media.file.lastModified}:${media.file.path}"
-  var result by remember(cacheKey, retry) { mutableStateOf<Result<Bitmap>?>(null) }
-  LaunchedEffect(cacheKey, retry) {
+  var result by remember(cacheKey, retry) {
+    mutableStateOf<Result<Bitmap>?>(if (!viewing) cache.get(cacheKey)?.let { Result.success(it) } else null)
+  }
+  LaunchedEffect(cacheKey, retry, isPageActive) {
+    if (result?.isSuccess == true) return@LaunchedEffect
     if (!viewing) {
-      cache.get(cacheKey)?.let {
+      cache.getOrLoadFromDisk(cacheKey)?.let {
         result = Result.success(it)
         return@LaunchedEffect
       }
     }
+    if (!isPageActive) return@LaunchedEffect
     try {
       val server = repository.getConnectionById(media.serverId) ?: error("服务器不可用")
       val bitmap = loadSmbImageBitmap(repository, server, media.file.path, target, pageToken = pageToken)
-      if (!viewing) cache.put(cacheKey, bitmap)
+      if (!viewing) cache.putAndPersist(cacheKey, bitmap)
       result = Result.success(bitmap)
     } catch (cancelled: CancellationException) {
       throw cancelled

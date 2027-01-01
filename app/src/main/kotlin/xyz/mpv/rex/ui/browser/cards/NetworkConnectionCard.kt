@@ -52,6 +52,8 @@ import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkProtocol
 import xyz.mpv.rex.presentation.components.GroupPosition
 import xyz.mpv.rex.ui.preferences.GroupedPreferenceCard
+import xyz.mpv.rex.ui.theme.KangLiquidSheetSurface
+import xyz.mpv.rex.ui.theme.KangLiquidToggle
 
 /**
  * Material 3 Expressive network connection card rendered as part of a
@@ -260,24 +262,16 @@ private fun ConnectionOptionsSheet(
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-    dragHandle = {
-      Box(
-        modifier = Modifier
-          .padding(top = 16.dp, bottom = 10.dp)
-          .size(width = 36.dp, height = 4.dp)
-          .background(
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-            shape = CircleShape,
-          ),
-      )
-    },
+    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+    containerColor = Color.Transparent,
+    contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
+    dragHandle = null,
   ) {
+    KangLiquidSheetSurface {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(bottom = 12.dp),
+        .padding(bottom = 16.dp),
     ) {
       // Header
       Row(
@@ -372,6 +366,7 @@ private fun ConnectionOptionsSheet(
         onClick = onDelete,
       )
     }
+    }
   }
 }
 
@@ -449,7 +444,7 @@ private fun SwitchOptionRow(
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.weight(1f),
       )
-      Switch(
+      KangLiquidToggle(
         checked = checked,
         onCheckedChange = onCheckedChange,
       )

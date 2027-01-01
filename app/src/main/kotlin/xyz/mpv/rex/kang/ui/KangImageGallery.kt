@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -100,10 +101,13 @@ import org.koin.compose.koinInject
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.SmbMediaReference
 import xyz.mpv.rex.domain.recentlyplayed.repository.RecentlyPlayedRepository
+import xyz.mpv.rex.kang.catalog.KangHiddenMediaStore
 import xyz.mpv.rex.kang.catalog.MediaKinds
 import xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader
 import xyz.mpv.rex.kang.catalog.filterDuplicateThumbnails
 import xyz.mpv.rex.kang.catalog.friendlySmbImageError
+import xyz.mpv.rex.kang.catalog.kangHiddenFolders
+import xyz.mpv.rex.kang.catalog.kangHiddenMedia
 import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
 import xyz.mpv.rex.kang.catalog.naturalPathComparator
 import xyz.mpv.rex.kang.catalog.shortsFavorites
@@ -114,6 +118,9 @@ import xyz.mpv.rex.kang.recording.WatchedVideo
 import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.repository.NetworkRepository
+import xyz.mpv.rex.ui.theme.kangGlass
+import xyz.mpv.rex.ui.theme.recordKangBackdrop
+import xyz.mpv.rex.ui.theme.rememberKangBackdrop
 import kotlin.math.abs
 import kotlin.math.absoluteValue
 import kotlin.math.exp
@@ -220,6 +227,20 @@ private fun KangImageGalleryContent(
   val scope = rememberCoroutineScope()
   val favoritesPref = remember(prefs) { prefs.shortsFavorites() }
   val favorites by favoritesPref.collectAsState()
+  val hiddenMedia by remember(prefs) { prefs.kangHiddenMedia() }.collectAsState()
+  val hiddenFolders by remember(prefs) { prefs.kangHiddenFolders() }.collectAsState()
+  var hiddenToast by remember { mutableStateOf<HiddenToastState?>(null) }
+  var hiddenToastNonce by remember { mutableIntStateOf(0) }
+  val shatterController = rememberTelegramShatterController()
+  val galleryBackdrop = xyz.mpv.rex.ui.theme.rememberKangBackdrop()
+
+  LaunchedEffect(hiddenToast?.nonce, hiddenToast?.folderHiddenKey) {
+    val activeToast = hiddenToast ?: return@LaunchedEffect
+    delay(3_400L)
+    if (hiddenToast?.nonce == activeToast.nonce && hiddenToast?.folderHiddenKey == activeToast.folderHiddenKey) {
+      hiddenToast = null
+    }
+  }
 
   val galleryFlightOwner = remember { Any() }
   DisposableEffect(Unit) {
@@ -235,7 +256,13 @@ private fun KangImageGalleryContent(
   var scannedPaths by remember(connection.id, rootPath) { mutableStateOf<List<String>?>(null) }
   var loadFailed by remember(connection.id, rootPath) { mutableStateOf(false) }
 
-  val files = normalizedDirectoryImages ?: scannedPaths
+  val rawFiles = normalizedDirectoryImages ?: scannedPaths
+  val files = remember(rawFiles, hiddenMedia, hiddenFolders, itemConnections, connection.id) {
+    rawFiles?.filterNot { path ->
+      val connId = itemConnections?.get(path)?.id ?: connection.id
+      KangHiddenMediaStore.isHidden(connId, path, hiddenMedia, hiddenFolders)
+    }
+  }
 
   var mode by remember(connection.id, rootPath, initialImage, initialMode) {
     mutableStateOf(
@@ -293,7 +320,8 @@ private fun KangImageGalleryContent(
       itemConnections?.get(path) ?: connection
     }
 
-    Box(
+    TelegramShatterHost(
+      controller = shatterController,
       modifier = Modifier
         .fillMaxSize()
         .graphicsLayer {
@@ -301,7 +329,8 @@ private fun KangImageGalleryContent(
           scaleY = combinedScale
           translationY = dismissDragY.value
           alpha = appearProgress
-        },
+        }
+        .recordKangBackdrop(galleryBackdrop),
     ) {
       if (loadFailed) {
         Text("无法读取图片目录", Modifier.align(Alignment.Center), color = Color.White)
@@ -577,13 +606,27 @@ private fun KangImageGalleryContent(
           )
           GalleryGlassCircleButton(
             icon = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-            contentDescription = if (isFav) "取消收藏" else "收藏图片",
+            contentDescription = if (isFav) "取消收藏，长按不再出现" else "收藏图片，长按不再出现",
             tint = if (isFav) Color(0xFFFF4D6D) else Color.White,
             iconScale = heartScale,
             onClick = {
               haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               val current = favoritesPref.get()
               favoritesPref.set(if (uri in current) current - uri else current + uri)
+            },
+            onLongClick = {
+              haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+              shatterController.shatter {
+                val hiddenUri = KangHiddenMediaStore.hideMedia(prefs, activeConn.id, path)
+                val folderPath = KangHiddenMediaStore.parentFolderPathOf(path)
+                hiddenToast = HiddenToastState(
+                  nonce = ++hiddenToastNonce,
+                  serverId = activeConn.id,
+                  filePath = path,
+                  hiddenUri = hiddenUri,
+                  folderPath = folderPath,
+                )
+              }
             },
           )
         }
@@ -629,8 +672,30 @@ private fun KangImageGalleryContent(
       }
     }
 
-    if (showFlightOverlay) {
-      FlightClockOverlay()
+    androidx.compose.runtime.CompositionLocalProvider(
+      xyz.mpv.rex.ui.theme.LocalKangLayerBackdrop provides galleryBackdrop.layer,
+    ) {
+      KangHiddenActionToastBar(
+        state = hiddenToast,
+        onHideFolder = { toast ->
+          haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+          val key = KangHiddenMediaStore.hideFolder(prefs, toast.serverId, toast.folderPath)
+          hiddenToast = toast.copy(nonce = ++hiddenToastNonce, folderHiddenKey = key)
+        },
+        onUndo = { toast ->
+          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          toast.folderHiddenKey?.let { KangHiddenMediaStore.unhideFolder(prefs, it) }
+          KangHiddenMediaStore.unhideMedia(prefs, toast.hiddenUri)
+          hiddenToast = null
+        },
+        onDismiss = { hiddenToast = null },
+        pillAlignment = Alignment.BottomCenter,
+        pillModifier = Modifier.navigationBarsPadding().padding(bottom = 58.dp),
+      )
+
+      if (showFlightOverlay) {
+        FlightClockOverlay(showIdleTakeoff = true)
+      }
     }
   }
 }
@@ -643,9 +708,8 @@ private fun GalleryGlassPillButton(
 ) {
   Row(
     modifier = Modifier
+      .kangGlass(CircleShape, Color(0xFF141722), darkSurface = true, emphasized = true)
       .clip(CircleShape)
-      .background(Color.Black.copy(alpha = 0.50f))
-      .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
       .clickable(role = Role.Button, onClick = onClick)
       .padding(horizontal = 11.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -661,21 +725,27 @@ private fun GalleryGlassPillButton(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GalleryGlassCircleButton(
   icon: androidx.compose.ui.graphics.vector.ImageVector,
   contentDescription: String,
   tint: Color = Color.White,
   iconScale: Float = 1f,
+  iconRotation: Float = 0f,
   onClick: () -> Unit,
+  onLongClick: (() -> Unit)? = null,
 ) {
   Box(
     modifier = Modifier
-      .size(36.dp)
+      .size(38.dp)
+      .kangGlass(CircleShape, Color(0xFF141722), darkSurface = true, emphasized = true)
       .clip(CircleShape)
-      .background(Color.Black.copy(alpha = 0.50f))
-      .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-      .clickable(role = Role.Button, onClick = onClick),
+      .combinedClickable(
+        role = Role.Button,
+        onClick = onClick,
+        onLongClick = onLongClick,
+      ),
     contentAlignment = Alignment.Center,
   ) {
     Icon(
@@ -684,7 +754,11 @@ private fun GalleryGlassCircleButton(
       tint = tint,
       modifier = Modifier
         .size(19.dp)
-        .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+        .graphicsLayer {
+          scaleX = iconScale
+          scaleY = iconScale
+          rotationZ = iconRotation
+        },
     )
   }
 }
@@ -997,24 +1071,26 @@ internal fun RemoteImage(
 ) {
   val cache = koinInject<MemoryThumbnailLoader>()
   val pageToken = xyz.mpv.rex.kang.catalog.LocalThumbnailPageToken.current
+  val isPageActive = xyz.mpv.rex.kang.catalog.rememberIsActiveThumbnailPage()
   val connectionStatuses by repository.connectionStatuses.collectAsState()
   val isOnline = connectionStatuses[connection.id]?.isConnected == true
   val key = "${connection.id}:$target:$lastModified:$path"
   var result by remember(key, thumbnail) {
     mutableStateOf<Result<Bitmap>?>(if (thumbnail) cache.get(key)?.let { Result.success(it) } else null)
   }
-  LaunchedEffect(key, thumbnail, isOnline) {
+  LaunchedEffect(key, thumbnail, isOnline, isPageActive) {
     if (result?.isSuccess == true) return@LaunchedEffect
     if (thumbnail) {
-      cache.get(key)?.let {
+      cache.getOrLoadFromDisk(key)?.let {
         result = Result.success(it)
         return@LaunchedEffect
       }
     }
+    if (!isPageActive) return@LaunchedEffect
     result = null
     try {
       val bitmap = loadSmbImageBitmap(repository, connection, path, target, pageToken = pageToken)
-      if (thumbnail) cache.put(key, bitmap)
+      if (thumbnail) cache.putAndPersist(key, bitmap)
       result = Result.success(bitmap)
     } catch (e: CancellationException) {
       throw e

@@ -1152,14 +1152,30 @@ class ThumbnailRepository(
     connection: NetworkConnection,
     dimension: Int = diskCacheDimension,
     pageToken: Long = xyz.mpv.rex.kang.catalog.KangThumbnailPriority.currentActiveToken(),
+    tier: xyz.mpv.rex.kang.catalog.ThumbnailTier = xyz.mpv.rex.kang.catalog.ThumbnailTier.VISIBLE,
   ): Bitmap? = withContext(Dispatchers.IO) {
     if (!appearancePreferences.showNetworkThumbnails.get()) return@withContext null
 
     val videoKey = networkProxyThumbnailKey(connection.id, path, dimension)
-    
-    if (isNetworkThumbnailFailed(connection.id, path)) return@withContext null
+    val persistentDiskKey = "netvid:${connection.id}:${path.trim('/')}:$size"
+    val diskCache = runCatching {
+      org.koin.java.KoinJavaComponent.get<xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader>(
+        xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader::class.java,
+      )
+    }.getOrNull()
 
     synchronized(memoryCache) { memoryCache.get(videoKey) }?.let { return@withContext it }
+
+    // Fast L2 disk cache check before opening any proxy stream or SMB connection (<3 ms).
+    diskCache?.getOrLoadFromDisk(persistentDiskKey)?.let { cached ->
+      synchronized(memoryCache) {
+        memoryCache.put(videoKey, cached)
+        networkMemoryKeys.add(videoKey)
+      }
+      return@withContext cached
+    }
+
+    if (isNetworkThumbnailFailed(connection.id, path)) return@withContext null
 
     val deferred: Deferred<Bitmap?>
     synchronized(ongoingProxyOperations) {
@@ -1169,74 +1185,37 @@ class ThumbnailRepository(
         deferred = existing.deferred
       } else {
         val newDeferred = repositoryScope.async {
+          val activeProxyStreamRef = java.util.concurrent.atomic.AtomicReference<Pair<NetworkStreamingProxy, String>?>(null)
           try {
-            xyz.mpv.rex.kang.catalog.KangThumbnailPriority.proxyThumbnailPool.withPermit(pageToken) {
-              coroutineContext.ensureActive()
-              synchronized(memoryCache) { memoryCache.get(videoKey) }?.let { return@withPermit it }
-              if (isNetworkThumbnailFailed(connection.id, path)) return@withPermit null
-
-              coroutineContext.ensureActive()
-              val ext = File(name).extension
-              val mimeType = FileTypeUtils.getMimeTypeFromExtension(ext).takeIf { it != "*/*" } ?: "video/mp4"
-
-              val targetDimension = maxOf(dimension, 512)
-              var bitmap: Bitmap? = null
-              var transientConnectionFailure = false
-              val testExtractor = proxyExtractorForTesting
-              if (testExtractor != null) {
-                val tempVideo = Video(
-                  id = path.hashCode().toLong(),
-                  title = name,
-                  displayName = name,
-                  path = path,
-                  uri = android.net.Uri.parse("http://127.0.0.1/$path"),
-                  duration = 0,
-                  durationFormatted = "",
-                  size = size,
-                  sizeFormatted = "",
-                  dateModified = 0,
-                  dateAdded = 0,
-                  mimeType = mimeType,
-                  bucketId = "",
-                  bucketDisplayName = "",
-                  width = 0,
-                  height = 0,
-                  fps = 0f,
-                  resolution = "",
-                )
-                bitmap = testExtractor(tempVideo, targetDimension)
-              } else {
-                val proxy = NetworkStreamingProxy.getInstance()
-                if (proxy == null) {
-                  Log.w("ThumbnailRepository", "Local proxy unavailable, skipping thumbnail for $path")
-                  return@withPermit null
+            xyz.mpv.rex.kang.catalog.KangThumbnailPriority.withForegroundLoad(
+              pageToken = pageToken,
+              tier = tier,
+              onPreempt = {
+                activeProxyStreamRef.getAndSet(null)?.let { (p, sid) ->
+                  runCatching { p.unregisterStream(sid) }
                 }
-                val resolvedConnection = networkRepository?.getConnectionById(connection.id) ?: connection
-                if (resolvedConnection.id > 0L) {
-                  val connected = networkRepository?.ensureConnected(resolvedConnection, silent = true)
-                  if (connected != null && connected.isFailure) {
-                    transientConnectionFailure = true
-                    return@withPermit null
-                  }
-                }
-                val streamId = "thumb_${connection.id}_${path.hashCode()}_${System.nanoTime()}"
+              },
+            ) {
+              xyz.mpv.rex.kang.catalog.KangThumbnailPriority.proxyThumbnailPool.withPermit(pageToken, tier) {
+                coroutineContext.ensureActive()
+                synchronized(memoryCache) { memoryCache.get(videoKey) }?.let { return@withPermit it }
+                if (isNetworkThumbnailFailed(connection.id, path)) return@withPermit null
 
-                val localUrl = proxy.registerStream(
-                  streamId = streamId,
-                  connection = resolvedConnection,
-                  filePath = path,
-                  fileSize = size,
-                  mimeType = mimeType,
-                )
+                coroutineContext.ensureActive()
+                val ext = File(name).extension
+                val mimeType = FileTypeUtils.getMimeTypeFromExtension(ext).takeIf { it != "*/*" } ?: "video/mp4"
 
-                try {
-                  coroutineContext.ensureActive()
+                val targetDimension = maxOf(dimension, 512)
+                var bitmap: Bitmap? = null
+                var transientConnectionFailure = false
+                val testExtractor = proxyExtractorForTesting
+                if (testExtractor != null) {
                   val tempVideo = Video(
                     id = path.hashCode().toLong(),
                     title = name,
                     displayName = name,
-                    path = localUrl,
-                    uri = android.net.Uri.parse(localUrl),
+                    path = path,
+                    uri = android.net.Uri.parse("http://127.0.0.1/$path"),
                     duration = 0,
                     durationFormatted = "",
                     size = size,
@@ -1251,32 +1230,83 @@ class ThumbnailRepository(
                     fps = 0f,
                     resolution = "",
                   )
-
-                  bitmap = generateWithMediaMetadataRetriever(tempVideo, targetDimension, rejectSolidFrames = true)
-                  if (bitmap == null) {
-                    coroutineContext.ensureActive()
-                    bitmap = generateWithFastThumbnails(
-                      tempVideo,
-                      targetDimension,
-                      targetOffsetsOverride = listOf(10.0, 25.0, 0.0),
-                      rejectSolidFrames = true,
-                    )
+                  bitmap = testExtractor(tempVideo, targetDimension)
+                } else {
+                  val proxy = NetworkStreamingProxy.getInstance()
+                  if (proxy == null) {
+                    Log.w("ThumbnailRepository", "Local proxy unavailable, skipping thumbnail for $path")
+                    return@withPermit null
                   }
-                } finally {
-                  proxy.unregisterStream(streamId)
-                }
-              }
+                  val resolvedConnection = networkRepository?.getConnectionById(connection.id) ?: connection
+                  if (resolvedConnection.id > 0L) {
+                    val connected = networkRepository?.ensureConnected(resolvedConnection, silent = true)
+                    if (connected != null && connected.isFailure) {
+                      transientConnectionFailure = true
+                      return@withPermit null
+                    }
+                  }
+                  val streamId = "thumb_${connection.id}_${path.hashCode()}_${System.nanoTime()}"
 
-              if (bitmap != null) {
-                synchronized(memoryCache) {
-                  memoryCache.put(videoKey, bitmap)
-                  networkMemoryKeys.add(videoKey)
-                }
-              } else if (!transientConnectionFailure) {
-                markNetworkThumbnailFailed(connection.id, path)
-              }
+                  val localUrl = proxy.registerStream(
+                    streamId = streamId,
+                    connection = resolvedConnection,
+                    filePath = path,
+                    fileSize = size,
+                    mimeType = mimeType,
+                  )
+                  activeProxyStreamRef.set(proxy to streamId)
 
-              bitmap
+                  try {
+                    coroutineContext.ensureActive()
+                    val tempVideo = Video(
+                      id = path.hashCode().toLong(),
+                      title = name,
+                      displayName = name,
+                      path = localUrl,
+                      uri = android.net.Uri.parse(localUrl),
+                      duration = 0,
+                      durationFormatted = "",
+                      size = size,
+                      sizeFormatted = "",
+                      dateModified = 0,
+                      dateAdded = 0,
+                      mimeType = mimeType,
+                      bucketId = "",
+                      bucketDisplayName = "",
+                      width = 0,
+                      height = 0,
+                      fps = 0f,
+                      resolution = "",
+                    )
+
+                    bitmap = generateWithMediaMetadataRetriever(tempVideo, targetDimension, rejectSolidFrames = true)
+                    if (bitmap == null) {
+                      coroutineContext.ensureActive()
+                      bitmap = generateWithFastThumbnails(
+                        tempVideo,
+                        targetDimension,
+                        targetOffsetsOverride = listOf(10.0, 25.0, 0.0),
+                        rejectSolidFrames = true,
+                      )
+                    }
+                  } finally {
+                    activeProxyStreamRef.set(null)
+                    proxy.unregisterStream(streamId)
+                  }
+                }
+
+                if (bitmap != null) {
+                  synchronized(memoryCache) {
+                    memoryCache.put(videoKey, bitmap)
+                    networkMemoryKeys.add(videoKey)
+                  }
+                  diskCache?.putAndPersist(persistentDiskKey, bitmap)
+                } else if (!transientConnectionFailure && xyz.mpv.rex.kang.catalog.KangThumbnailPriority.isPageActive(pageToken)) {
+                  markNetworkThumbnailFailed(connection.id, path)
+                }
+
+                bitmap
+              }
             }
           } finally {
             synchronized(ongoingProxyOperations) {

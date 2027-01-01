@@ -98,8 +98,11 @@ object SubtitlesPreferencesScreen : Screen {
     val fileManager = koinInject<FileManager>()
 
     Scaffold(
+      containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
       topBar = {
         TopAppBar(
+          colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent, scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent),
           title = {
             Text(
               text = stringResource(R.string.pref_subtitles),

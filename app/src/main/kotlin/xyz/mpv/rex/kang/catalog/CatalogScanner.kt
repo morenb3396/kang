@@ -61,6 +61,7 @@ class CatalogScanner(
   ): Totals {
     currentCoroutineContext().ensureActive()
     paused.first { !it }
+    KangThumbnailPriority.yieldForForegroundLoads()
     mutableJob.value = mutableJob.value.copy(
       status = ScanStatus.RUNNING,
       currentPath = path,

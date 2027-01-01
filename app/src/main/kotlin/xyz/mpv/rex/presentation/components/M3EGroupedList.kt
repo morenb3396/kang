@@ -1,17 +1,25 @@
 package xyz.mpv.rex.presentation.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.KangGlassTier
+import xyz.mpv.rex.ui.theme.LocalKangGlassMode
+import xyz.mpv.rex.ui.theme.kangGlass
+import xyz.mpv.rex.ui.theme.kangJellyClickable
 
 enum class GroupPosition { FIRST, MIDDLE, LAST, ONLY }
 
@@ -55,7 +63,26 @@ fun GroupedListItem(
     content: @Composable () -> Unit,
 ) {
     val shape = groupedItemShape(position)
-    if (onClick != null) {
+    val glass = LocalKangGlassMode.current != KangGlassMode.Off
+    val baseColor = color ?: MaterialTheme.colorScheme.surfaceContainerHigh
+    if (glass) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .kangGlass(shape = shape, base = baseColor, tier = KangGlassTier.Card)
+                .then(
+                    if (onClick != null) {
+                        Modifier.kangJellyClickable(enabled = enabled, targetScale = 0.98f, onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                content()
+            }
+        }
+    } else if (onClick != null) {
         Surface(
             onClick = onClick,
             enabled = enabled,
@@ -63,7 +90,7 @@ fun GroupedListItem(
                 .fillMaxWidth()
                 .clip(shape),
             shape = shape,
-            color = color ?: MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = baseColor,
             contentColor = MaterialTheme.colorScheme.onSurface,
             tonalElevation = tonalElevation,
             shadowElevation = 0.dp,
@@ -76,7 +103,7 @@ fun GroupedListItem(
                 .fillMaxWidth()
                 .clip(shape),
             shape = shape,
-            color = color ?: MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = baseColor,
             contentColor = MaterialTheme.colorScheme.onSurface,
             tonalElevation = tonalElevation,
             shadowElevation = 0.dp,

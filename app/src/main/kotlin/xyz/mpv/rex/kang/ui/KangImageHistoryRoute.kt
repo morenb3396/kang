@@ -23,6 +23,7 @@ import xyz.mpv.rex.domain.network.SmbMediaReference
 import xyz.mpv.rex.kang.catalog.MediaKinds
 import xyz.mpv.rex.presentation.Screen
 import xyz.mpv.rex.repository.NetworkRepository
+import xyz.mpv.rex.ui.theme.KangLiquidDialog
 import xyz.mpv.rex.ui.utils.LocalBackStack
 import xyz.mpv.rex.ui.utils.navigateBack
 import xyz.mpv.rex.utils.media.MediaUtils
@@ -115,12 +116,16 @@ internal data class KangImageHistoryRoute(
         CircularProgressIndicator(color = Color.White)
       }
     } else {
-      AlertDialog(
+      KangLiquidDialog(
         onDismissRequest = { backstack.navigateBack() },
-        title = { Text("服务器不可用") },
-        text = { Text("找不到该图片所属的 SMB 服务器，可能已被删除。") },
-        confirmButton = { TextButton(onClick = { backstack.navigateBack() }) { Text("返回") } },
-      )
+        title = "服务器不可用",
+        confirmLabel = "返回",
+        onConfirm = { backstack.navigateBack() },
+        dismissLabel = null,
+        onDismissAction = null,
+      ) {
+        Text("找不到该图片所属的 SMB 服务器，可能已被删除。")
+      }
     }
   }
 }

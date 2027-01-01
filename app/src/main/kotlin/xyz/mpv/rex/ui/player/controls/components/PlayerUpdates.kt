@@ -40,6 +40,10 @@ import org.koin.compose.koinInject
 import xyz.mpv.rex.R
 import xyz.mpv.rex.preferences.AppearancePreferences
 import xyz.mpv.rex.preferences.preference.collectAsState
+import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.KangGlassTier
+import xyz.mpv.rex.ui.theme.LocalKangGlassMode
+import xyz.mpv.rex.ui.theme.kangGlass
 import xyz.mpv.rex.ui.theme.spacing
 
 @Composable
@@ -48,29 +52,19 @@ fun PlayerUpdate(
   content: @Composable () -> Unit = {},
 ) {
   val appearancePreferences = koinInject<AppearancePreferences>()
-  val enableGlass by appearancePreferences.enableGlassPlayerControls.collectAsState()
+  val enableGlassPref by appearancePreferences.enableGlassPlayerControls.collectAsState()
+  val enableGlass = enableGlassPref || LocalKangGlassMode.current != KangGlassMode.Off
   val matchTheme by appearancePreferences.matchPlayerControlsToTheme.collectAsState()
 
-  val updateShape = RoundedCornerShape(16.dp)
+  val updateShape = if (enableGlass) CircleShape else RoundedCornerShape(16.dp)
 
   val glassModifier = if (enableGlass) {
-    Modifier.glassSurface(
+    Modifier.kangGlass(
       shape = updateShape,
-      backgroundColor = Color.White.copy(alpha = 0.05f),
-      borderColor = Color.White.copy(alpha = 0.15f),
-      borderWidth = 1.dp,
-      outerShadowColor = Color.Black.copy(alpha = 0.00f),
-      outerShadowBlur = 0.dp,
-      outerShadowOffsetX = 0.dp,
-      outerShadowOffsetY = 0.dp,
-      innerHighlightColor = Color.White.copy(alpha = 0.35f),
-      innerHighlightBlur = 5.dp,
-      innerHighlightOffsetX = (-2).dp,
-      innerHighlightOffsetY = (-2).dp,
-      innerShadowColor = Color.Black.copy(alpha = 0.35f),
-      innerShadowBlur = 5.dp,
-      innerShadowOffsetX = 2.dp,
-      innerShadowOffsetY = 2.dp
+      base = Color(0xFF141824),
+      emphasized = true,
+      darkSurface = true,
+      tier = KangGlassTier.Chrome,
     )
   } else {
     Modifier

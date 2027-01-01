@@ -39,6 +39,7 @@ fun NetworkVideoCard(
   val thumbnailRepository = koinInject<ThumbnailRepository>()
   val networkRepository = koinInject<NetworkRepository>()
   val pageToken = LocalThumbnailPageToken.current
+  val isPageActive = xyz.mpv.rex.kang.catalog.rememberIsActiveThumbnailPage()
   val connectionStatuses by networkRepository.connectionStatuses.collectAsState()
   val isOnline = connectionStatuses[connection.id]?.isConnected == true
   val targetThumbnailSize = 144.dp
@@ -48,8 +49,8 @@ fun NetworkVideoCard(
   }
 
   if (uiSettings.showNetworkThumbnails) {
-    LaunchedEffect(connection.id, file.path, file.lastModified, thumbWidthPx, isOnline) {
-      if (thumbnail == null) {
+    LaunchedEffect(connection.id, file.path, file.lastModified, thumbWidthPx, isOnline, isPageActive) {
+      if (thumbnail == null && isPageActive) {
         val loaded = thumbnailRepository.getThumbnailViaProxy(
           path = file.path,
           name = file.name,

@@ -48,8 +48,11 @@ object PlayerPreferencesScreen : Screen {
     val context = LocalContext.current
     val preferences = koinInject<PlayerPreferences>()
     Scaffold(
+      containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
       topBar = {
         TopAppBar(
+          colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent, scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent),
           title = { 
             Text(
               text = stringResource(id = R.string.pref_player),
@@ -106,6 +109,10 @@ object PlayerPreferencesScreen : Screen {
                 ListItem(
                   headlineContent = { Text(stringResource(R.string.pref_player_orientation)) },
                   supportingContent = { Text("打开视频时默认竖屏，播放中可手动旋转。") },
+                  colors = androidx.compose.material3.ListItemDefaults.colors(
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
+                  ),
                 )
               }
 

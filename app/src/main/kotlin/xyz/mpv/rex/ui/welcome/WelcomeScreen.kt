@@ -149,8 +149,9 @@ object WelcomeScreen : Screen {
     }
 
     Scaffold(
+      containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
       modifier = Modifier.fillMaxSize(),
-      containerColor = MaterialTheme.colorScheme.background,
       bottomBar = {
         // Pinned sticky bottom container that respects system navigation bars
         Surface(

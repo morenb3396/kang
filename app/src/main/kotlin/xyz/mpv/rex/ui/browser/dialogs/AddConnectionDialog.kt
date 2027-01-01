@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkProtocol
 import xyz.mpv.rex.domain.network.SmbAuthMode
+import xyz.mpv.rex.ui.theme.KangLiquidDialog
+import androidx.compose.foundation.layout.heightIn
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -100,19 +102,18 @@ fun AddConnectionSheet(
     onSave(buildConnection())
   }
 
-  AlertDialog(
+  KangLiquidDialog(
     onDismissRequest = handleDismiss,
-    modifier = Modifier.widthIn(min = 400.dp, max = 600.dp),
-    title = {
-      Text(
-        text = stringResource(R.string.add_network_connection),
-        style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.Medium,
-      )
-    },
-    text = {
+    title = stringResource(R.string.add_network_connection),
+    confirmLabel = stringResource(R.string.save),
+    confirmEnabled = host.isNotBlank() && (isAnonymous || username.isNotBlank()),
+    onConfirm = handleSave,
+    dismissLabel = stringResource(R.string.generic_cancel),
+    onDismissAction = handleDismiss,
+  ) {
       Column(
         modifier = Modifier
+          .heightIn(max = 460.dp)
           .fillMaxWidth()
           .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -306,28 +307,5 @@ fun AddConnectionSheet(
             }
 
       }
-    },
-    confirmButton = {
-      Button(
-        onClick = handleSave,
-        enabled = host.isNotBlank() && (isAnonymous || username.isNotBlank()),
-      ) {
-        Text(
-          text = stringResource(R.string.save),
-          fontWeight = FontWeight.SemiBold,
-        )
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = handleDismiss) {
-        Text(
-          text = stringResource(R.string.generic_cancel),
-          fontWeight = FontWeight.Medium,
-        )
-      }
-    },
-    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    tonalElevation = 6.dp,
-    shape = MaterialTheme.shapes.extraLarge,
-  )
+  }
 }

@@ -81,6 +81,7 @@ androidx-security-crypto = { group = "androidx.security", name = "security-crypt
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 reorderable = { module = "sh.calvin.reorderable:reorderable", version.ref = "reorderable" }
 compose-markdown = { module = "com.github.jeziellago:compose-markdown", version.ref = "compose-markdown" }
+kyant-backdrop = { module = "io.github.kyant0:backdrop", version = "1.0.6" }
 
 [bundles]
 koin = ["koin-core", "koin-android", "koin-compose", "koin-viewmodel"]

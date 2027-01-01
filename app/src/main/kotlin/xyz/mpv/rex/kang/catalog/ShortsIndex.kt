@@ -159,6 +159,7 @@ internal class ShortsIndex(
     val unreadable = mutableSetOf<String>()
     while (pending.isNotEmpty()) {
       currentCoroutineContext().ensureActive()
+      KangThumbnailPriority.yieldForForegroundLoads()
       val path = pending.removeLast()
       if (!visited.add(path)) continue
       val entries = repository.listFiles(server, path.ifEmpty { "/" }).getOrElse { error ->

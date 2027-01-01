@@ -169,8 +169,11 @@ object CodecInformationScreen : Screen {
     var selectedFilter by remember { mutableStateOf(CodecFilter.ALL) }
 
     Scaffold(
+      containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
       topBar = {
         TopAppBar(
+          colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent, scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent),
           title = {
             Text(
               text = stringResource(R.string.pref_decoder_codec_info_title),

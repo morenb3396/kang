@@ -67,6 +67,8 @@ import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkFile
 import xyz.mpv.rex.domain.network.NetworkProtocol
 import xyz.mpv.rex.domain.network.smbInitialPath
+import xyz.mpv.rex.kang.catalog.kangHiddenFolders
+import xyz.mpv.rex.kang.catalog.kangHiddenMedia
 import xyz.mpv.rex.kang.catalog.normalizeRemotePath
 import xyz.mpv.rex.kang.catalog.shortsFavorites
 import xyz.mpv.rex.kang.server.kangMangaProgressJson
@@ -74,6 +76,11 @@ import xyz.mpv.rex.kang.server.kangPinnedFoldersJson
 import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.repository.NetworkRepository
+import xyz.mpv.rex.ui.theme.KangLiquidButton
+import xyz.mpv.rex.ui.theme.KangLiquidDialog
+import xyz.mpv.rex.ui.theme.KangLiquidToggle
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.ui.graphics.Color
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -108,12 +115,18 @@ internal fun KangSmbSyncHost() {
     val favDirsFlow = database.catalogDao().observeAll()
       .map { dirs -> dirs.filter { it.favorite }.map { it.id }.sorted() }
       .distinctUntilChanged()
+    val hiddenChangesFlow = combine(
+      prefs.kangHiddenMedia().changes(),
+      prefs.kangHiddenFolders().changes(),
+      ::Pair,
+    )
     combine(
       prefs.shortsFavorites().changes(),
       prefs.kangPinnedFoldersJson().changes(),
       prefs.kangMangaProgressJson().changes(),
       favDirsFlow,
-    ) { favs, pins, manga, favDirs -> listOf(favs, pins, manga, favDirs) }
+      hiddenChangesFlow,
+    ) { favs, pins, manga, favDirs, hidden -> listOf(favs, pins, manga, favDirs, hidden) }
       .drop(1)
       .debounce(1_500L)
       .collect {
@@ -257,11 +270,11 @@ internal fun KangSmbSyncSettingsContent(repository: NetworkRepository) {
 
     FlowRow(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       if (smbServers.isNotEmpty()) {
         Column {
-          FilledTonalButton(
+          KangLiquidButton(
             onClick = {
               if (smbServers.size == 1) {
                 pickerServer = smbServers.first()
@@ -270,13 +283,14 @@ internal fun KangSmbSyncSettingsContent(repository: NetworkRepository) {
               }
             },
             enabled = !isSyncing,
-            shape = CircleShape,
+            tint = MaterialTheme.colorScheme.primary,
+            height = 38.dp,
           ) {
-            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
             Text(
               text = if (target == null) "选择同步目录" else "更换目录",
-              modifier = Modifier.padding(start = 6.dp),
               fontWeight = FontWeight.SemiBold,
+              color = Color.White,
             )
           }
           DropdownMenu(expanded = serverMenuOpen, onDismissRequest = { serverMenuOpen = false }) {
@@ -295,39 +309,39 @@ internal fun KangSmbSyncSettingsContent(repository: NetworkRepository) {
       }
 
       if (target != null) {
-        FilledTonalButton(
+        KangLiquidButton(
           onClick = {
             scope.launch {
               KangSmbSyncEngine.sync(KangSyncMode.MERGE, prefs, database, repository)
             }
           },
           enabled = !isSyncing,
-          shape = CircleShape,
+          height = 38.dp,
         ) {
-          Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-          Text("合并同步", modifier = Modifier.padding(start = 6.dp), fontWeight = FontWeight.SemiBold)
+          Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
+          Text("合并同步", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
         }
 
-        OutlinedButton(
+        KangLiquidButton(
           onClick = {
             scope.launch {
               KangSmbSyncEngine.sync(KangSyncMode.PUSH_OVERWRITE, prefs, database, repository)
             }
           },
           enabled = !isSyncing,
-          shape = CircleShape,
+          height = 38.dp,
         ) {
-          Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-          Text("推送本机", modifier = Modifier.padding(start = 5.dp))
+          Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
+          Text("推送本机", color = MaterialTheme.colorScheme.onSurface)
         }
 
-        OutlinedButton(
+        KangLiquidButton(
           onClick = { confirmPullOverwrite = true },
           enabled = !isSyncing,
-          shape = CircleShape,
+          height = 38.dp,
         ) {
-          Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-          Text("拉取恢复", modifier = Modifier.padding(start = 5.dp))
+          Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
+          Text("拉取恢复", color = MaterialTheme.colorScheme.onSurface)
         }
 
         TextButton(
@@ -357,7 +371,7 @@ internal fun KangSmbSyncSettingsContent(repository: NetworkRepository) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        Switch(checked = autoEnabled, onCheckedChange = { autoPref.set(it) })
+        KangLiquidToggle(checked = autoEnabled, onCheckedChange = { autoPref.set(it) })
       }
     }
   }
@@ -384,24 +398,26 @@ internal fun KangSmbSyncSettingsContent(repository: NetworkRepository) {
   }
 
   if (confirmPullOverwrite) {
-    AlertDialog(
+    KangLiquidDialog(
       onDismissRequest = { confirmPullOverwrite = false },
-      title = { Text("从云端覆盖恢复？") },
-      text = { Text("将使用 NAS 中 $KANG_SYNC_FILE_NAME 的内容覆盖本机的收藏文件、快捷目录和漫画阅读进度。如果想保留两边所有收藏，请取消并使用「合并同步」。") },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            confirmPullOverwrite = false
-            scope.launch {
-              KangSmbSyncEngine.sync(KangSyncMode.PULL_OVERWRITE, prefs, database, repository)
-            }
-          },
-        ) { Text("覆盖恢复") }
+      title = "从云端覆盖恢复？",
+      confirmLabel = "覆盖恢复",
+      confirmDestructive = true,
+      onConfirm = {
+        confirmPullOverwrite = false
+        scope.launch {
+          KangSmbSyncEngine.sync(KangSyncMode.PULL_OVERWRITE, prefs, database, repository)
+        }
       },
-      dismissButton = {
-        TextButton(onClick = { confirmPullOverwrite = false }) { Text("取消") }
-      },
-    )
+      dismissLabel = "取消",
+      onDismissAction = { confirmPullOverwrite = false },
+    ) {
+      Text(
+        "将使用 NAS 中 $KANG_SYNC_FILE_NAME 的内容覆盖本机的收藏文件、快捷目录和漫画阅读进度。如果想保留两边所有收藏，请取消并使用「合并同步」。",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
   }
 }
 
@@ -428,55 +444,52 @@ private fun SyncFolderPickerDialog(
     folders = entries?.filter { it.isDirectory }?.sortedBy { it.name.lowercase() }
   }
 
-  AlertDialog(
+  KangLiquidDialog(
     onDismissRequest = onDismiss,
-    title = { Text("选择同步目录 · ${server.name}") },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    title = "选择同步目录 · ${server.name}",
+    confirmLabel = if (hasExistingSyncFile) "使用此目录并同步" else "在此创建同步文件",
+    confirmEnabled = folders != null,
+    onConfirm = { onSelect(path) },
+    dismissLabel = "取消",
+    onDismissAction = onDismiss,
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Text(
+        text = if (path.isEmpty()) "/（共享根目录）" else "/$path",
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold,
+      )
+      if (hasExistingSyncFile) {
         Text(
-          text = if (path.isEmpty()) "/（共享根目录）" else "/$path",
-          style = MaterialTheme.typography.labelLarge,
+          text = "已检测到现有 $KANG_SYNC_FILE_NAME，选中后将自动合并同步",
+          style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.primary,
-          fontWeight = FontWeight.SemiBold,
         )
-        if (hasExistingSyncFile) {
-          Text(
-            text = "已检测到现有 $KANG_SYNC_FILE_NAME，选中后将自动合并同步",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.primary,
-          )
+      }
+      if (path.isNotEmpty()) {
+        TextButton(onClick = { path = path.substringBeforeLast('/', "") }) { Text("返回上一级") }
+      }
+      when {
+        failed -> {
+          Text("无法读取此目录，请检查网络或目录权限。")
+          TextButton(onClick = { retry++ }) { Text("重试") }
         }
-        if (path.isNotEmpty()) {
-          TextButton(onClick = { path = path.substringBeforeLast('/', "") }) { Text("返回上一级") }
-        }
-        when {
-          failed -> {
-            Text("无法读取此目录，请检查网络或目录权限。")
-            TextButton(onClick = { retry++ }) { Text("重试") }
-          }
-          folders == null -> CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.2.dp)
-          folders.orEmpty().isEmpty() -> Text("当前目录没有子文件夹，可直接选定此目录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-          else -> LazyColumn(Modifier.heightIn(max = 300.dp)) {
-            items(folders.orEmpty(), key = { it.path }) { folder ->
-              ListItem(
-                headlineContent = { Text(folder.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingContent = { Icon(Icons.Default.Folder, contentDescription = null) },
-                modifier = Modifier.clickable { path = normalizeRemotePath(folder.path) },
-              )
-            }
+        folders == null -> CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.2.dp)
+        folders.orEmpty().isEmpty() -> Text("当前目录没有子文件夹，可直接选定此目录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else -> LazyColumn(Modifier.heightIn(max = 300.dp)) {
+          items(folders.orEmpty(), key = { it.path }) { folder ->
+            ListItem(
+              headlineContent = { Text(folder.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+              leadingContent = { Icon(Icons.Default.Folder, contentDescription = null) },
+              colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+              modifier = Modifier.clickable { path = normalizeRemotePath(folder.path) },
+            )
           }
         }
       }
-    },
-    confirmButton = {
-      TextButton(onClick = { onSelect(path) }, enabled = folders != null) {
-        Text(if (hasExistingSyncFile) "使用此目录并同步" else "在此创建同步文件")
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text("取消") }
-    },
-  )
+    }
+  }
 }
 
 private fun formatSyncTime(epochMs: Long): String =

@@ -206,6 +206,8 @@ data class PlaylistDetailScreen(val playlistId: Int) : Screen {
     }
 
     Scaffold(
+      containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
       topBar = {
         if (isSearching) {
           // Search mode - show search bar

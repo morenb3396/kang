@@ -1,8 +1,13 @@
 package xyz.mpv.rex.ui.browser.cards
 
 import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.KangGlassTier
 import xyz.mpv.rex.ui.theme.LocalKangGlassMode
 import xyz.mpv.rex.ui.theme.kangGlass
+import xyz.mpv.rex.ui.theme.kangJellyScale
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.remember
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -58,10 +63,11 @@ fun MediaMetadataChip(
     contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     shape: Shape = pillShape,
 ) {
+    val isGlass = LocalKangGlassMode.current != KangGlassMode.Off
     Surface(
         modifier = modifier,
         shape = shape,
-        color = color,
+        color = if (isGlass) color.copy(alpha = 0.56f) else color,
         contentColor = contentColor,
     ) {
         Text(
@@ -122,9 +128,15 @@ fun BaseMediaCard(
     chipsContent: @Composable (FlowRowScope.() -> Unit)? = null,
     overlayContent: @Composable (BoxScope.() -> Unit)? = null,
 ) {
+    val cardInteraction = remember { MutableInteractionSource() }
+    val isPressed by cardInteraction.collectIsPressedAsState()
     val selectionScale by animateFloatAsState(
-        targetValue = if (isSelected) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+        targetValue = when {
+            isSelected -> 0.96f
+            isPressed -> 0.975f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 460f),
         label = "cardScale"
     )
     val cardBackground by animateColorAsState(
@@ -134,7 +146,7 @@ fun BaseMediaCard(
         label = "cardBackground"
     )
     val animatedCornerRadius by animateDpAsState(
-        targetValue = if (isSelected) 22.dp else 16.dp,
+        targetValue = if (isSelected) 22.dp else 20.dp,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMediumLow
@@ -144,25 +156,26 @@ fun BaseMediaCard(
     val cardShape = RoundedCornerShape(animatedCornerRadius)
     val thumbnailShape = RoundedCornerShape(14.dp)
     val glass = if (!isSelected && LocalKangGlassMode.current != KangGlassMode.Off) {
-        Modifier.kangGlass(cardShape, MaterialTheme.colorScheme.surfaceContainerLow)
+        Modifier.kangGlass(cardShape, MaterialTheme.colorScheme.surfaceContainerLow, tier = KangGlassTier.Card)
     } else Modifier
 
-    Card(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (isGridMode && gridColumns > 1) Modifier else Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+            .then(if (isGridMode && gridColumns > 1) Modifier else Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
             .graphicsLayer {
                 scaleX = selectionScale
                 scaleY = selectionScale
             }
-            .clip(cardShape)
             .then(glass)
+            .clip(cardShape)
             .background(cardBackground)
             .combinedClickable(
+                interactionSource = cardInteraction,
+                indication = androidx.compose.foundation.LocalIndication.current,
                 onClick = onClick,
                 onLongClick = onLongClick,
             ),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
     ) {
         if (isGridMode) {
             // GRID LAYOUT

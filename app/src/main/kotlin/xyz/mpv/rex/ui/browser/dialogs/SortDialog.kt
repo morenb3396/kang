@@ -82,6 +82,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalConfiguration
+import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.KangGlassTier
+import xyz.mpv.rex.ui.theme.LocalKangChromeBackdrop
+import xyz.mpv.rex.ui.theme.LocalKangGlassMode
+import xyz.mpv.rex.ui.theme.LocalKangLayerBackdrop
+import xyz.mpv.rex.ui.theme.kangAmbientBackground
+import xyz.mpv.rex.ui.theme.kangGlass
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import androidx.compose.runtime.CompositionLocalProvider
 
 @Composable
 fun SortDialog(
@@ -130,6 +140,8 @@ fun SortDialog(
   val contentPadding = if (configuration.screenWidthDp < 380) 16.dp else 24.dp
   val (ascLabel, descLabel) = getLabelForType(sortType)
 
+  val glass = LocalKangGlassMode.current != KangGlassMode.Off
+  val dialogShape = RoundedCornerShape(32.dp)
   BasicAlertDialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -139,18 +151,35 @@ fun SortDialog(
         .widthIn(max = 480.dp)
         .fillMaxWidth(),
   ) {
-    Surface(
-      shape = MaterialTheme.shapes.extraLarge,
-      tonalElevation = 6.dp,
-      color = MaterialTheme.colorScheme.surfaceContainerHigh,
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Column(
-        modifier =
+    val sortBackdrop = rememberLayerBackdrop()
+    Box(modifier = Modifier.fillMaxWidth()) {
+      if (glass) {
+        Box(
           Modifier
-            .fillMaxWidth()
-            .padding(contentPadding),
+            .matchParentSize()
+            .clip(dialogShape)
+            .layerBackdrop(sortBackdrop)
+            .kangAmbientBackground(),
+        )
+      }
+      CompositionLocalProvider(
+        LocalKangLayerBackdrop provides sortBackdrop.takeIf { glass },
+        LocalKangChromeBackdrop provides sortBackdrop.takeIf { glass },
       ) {
+        Surface(
+          shape = if (glass) dialogShape else MaterialTheme.shapes.extraLarge,
+          tonalElevation = if (glass) 0.dp else 6.dp,
+          color = if (glass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+          modifier = Modifier
+            .fillMaxWidth()
+            .then(if (glass) Modifier.kangGlass(dialogShape, emphasized = true, tier = KangGlassTier.Chrome) else Modifier),
+        ) {
+          Column(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .padding(contentPadding),
+          ) {
         Text(
           text = title,
           style = MaterialTheme.typography.headlineSmall,
@@ -235,6 +264,8 @@ fun SortDialog(
             )
           }
         }
+      }
+    }
       }
     }
   }

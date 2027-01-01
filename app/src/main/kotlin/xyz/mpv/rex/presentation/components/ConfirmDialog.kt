@@ -19,6 +19,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import xyz.mpv.rex.R
+import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.KangLiquidDialog
+import xyz.mpv.rex.ui.theme.LocalKangGlassMode
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -30,6 +33,27 @@ fun ConfirmDialog(
   modifier: Modifier = Modifier,
   customContent: (@Composable () -> Unit)? = null,
 ) {
+  if (LocalKangGlassMode.current != KangGlassMode.Off) {
+    KangLiquidDialog(
+      onDismissRequest = onCancel,
+      title = title,
+      modifier = modifier,
+      confirmLabel = stringResource(R.string.generic_confirm),
+      onConfirm = onConfirm,
+      dismissLabel = stringResource(R.string.generic_cancel),
+      onDismissAction = onCancel,
+    ) {
+      Text(
+        subtitle,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      if (customContent != null) {
+        customContent()
+      }
+    }
+    return
+  }
   BasicAlertDialog(
     onCancel,
     modifier = modifier,

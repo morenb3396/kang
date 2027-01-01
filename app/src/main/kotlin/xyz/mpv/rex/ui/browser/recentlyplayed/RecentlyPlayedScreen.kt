@@ -187,6 +187,7 @@ object RecentlyPlayedScreen : Screen {
 
     Scaffold(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
         topBar = {
           BrowserTopBar(
             title = stringResource(R.string.recently_played),

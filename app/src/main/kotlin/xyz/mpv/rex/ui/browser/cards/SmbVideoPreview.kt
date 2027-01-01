@@ -27,11 +27,16 @@ internal fun SmbVideoPreview(serverId: Long, file: NetworkFile, modifier: Modifi
   val servers = koinInject<NetworkRepository>()
   val thumbnails = koinInject<ThumbnailRepository>()
   val pageToken = LocalThumbnailPageToken.current
-  val bitmap by produceState<Bitmap?>(null, serverId, file, pageToken) {
-    value = thumbnails.getThumbnailViaProxyFromMemory(serverId, file.path, 512)
-      ?: servers.getConnectionById(serverId)?.let {
+  val isPageActive = xyz.mpv.rex.kang.catalog.rememberIsActiveThumbnailPage()
+  val bitmap by produceState<Bitmap?>(null, serverId, file, pageToken, isPageActive) {
+    val cached = thumbnails.getThumbnailViaProxyFromMemory(serverId, file.path, 512)
+    if (cached != null) {
+      value = cached
+    } else if (isPageActive) {
+      value = servers.getConnectionById(serverId)?.let {
         thumbnails.getThumbnailViaProxy(file.path, file.name, file.size, it, 512, pageToken = pageToken)
       }
+    }
   }
   Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
     val preview = bitmap

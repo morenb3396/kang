@@ -68,7 +68,11 @@ import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.preferences.preference.collectAsState
+import xyz.mpv.rex.ui.theme.KangLiquidButton
+import xyz.mpv.rex.ui.theme.KangLiquidDialog
+import xyz.mpv.rex.ui.theme.KangLiquidToggle
 import xyz.mpv.rex.utils.media.MediaFormatter
+import androidx.compose.ui.graphics.Color
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -327,7 +331,7 @@ internal fun KangUpdateSettingsContent() {
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
-      FilledTonalButton(
+      KangLiquidButton(
         onClick = {
           if (mirrorId == KangUpdateMirrors.ID_CUSTOM) {
             customMirrorPref.set(customInput.trim())
@@ -335,14 +339,15 @@ internal fun KangUpdateSettingsContent() {
           KangUpdateCoordinator.checkManually(context, prefs)
         },
         enabled = updateState !is KangUpdateUiState.Checking,
-        shape = CircleShape,
+        tint = MaterialTheme.colorScheme.primary,
+        height = 40.dp,
       ) {
         if (updateState is KangUpdateUiState.Checking) {
-          CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-          Text("检查中…", modifier = Modifier.padding(start = 8.dp), fontWeight = FontWeight.SemiBold)
+          CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+          Text("检查中…", fontWeight = FontWeight.SemiBold, color = Color.White)
         } else {
-          Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
-          Text("检查更新", modifier = Modifier.padding(start = 6.dp), fontWeight = FontWeight.SemiBold)
+          Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(17.dp), tint = Color.White)
+          Text("检查更新", fontWeight = FontWeight.SemiBold, color = Color.White)
         }
       }
     }
@@ -405,7 +410,7 @@ internal fun KangUpdateSettingsContent() {
         Text("启动时自动检查更新", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
         Text("每小时最多静默检查一次", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
-      Switch(checked = autoCheck, onCheckedChange = { autoCheckPref.set(it) })
+      KangLiquidToggle(checked = autoCheck, onCheckedChange = { autoCheckPref.set(it) })
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -423,14 +428,22 @@ internal fun KangUpdateSettingsContent() {
       )
       FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         KangUpdateMirrors.presets.forEach { preset ->
-          FilterChip(
-            selected = mirrorId == preset.id,
+          val selected = mirrorId == preset.id
+          KangLiquidButton(
             onClick = { mirrorIdPref.set(preset.id) },
-            label = { Text(preset.label, style = MaterialTheme.typography.labelMedium) },
-          )
+            tint = if (selected) MaterialTheme.colorScheme.primary else Color.Unspecified,
+            height = 36.dp,
+          ) {
+            Text(
+              preset.label,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+              color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+            )
+          }
         }
       }
       AnimatedVisibility(visible = mirrorId == KangUpdateMirrors.ID_CUSTOM) {
@@ -501,239 +514,246 @@ private fun KangUpdateDialog(
     }
   }
 
-  AlertDialog(
+  KangLiquidDialog(
     onDismissRequest = { if (!isDownloading) onDismiss() },
-    properties = DialogProperties(usePlatformDefaultWidth = false),
-    modifier = Modifier
-      .padding(horizontal = 16.dp)
-      .widthIn(max = 460.dp)
-      .fillMaxWidth(),
-    icon = {
-      Icon(
-        imageVector = Icons.Default.SystemUpdate,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(28.dp),
+    title = "发现新版本 v${release.normalizedVersion}",
+    confirmLabel = null,
+    onConfirm = null,
+    dismissLabel = null,
+    onDismissAction = null,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(max = 420.dp)
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Text(
+        "v${manager.currentVersionName()} → v${release.normalizedVersion}",
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold,
       )
-    },
-    title = {
-      Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("发现新版本", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(2.dp))
-        Text(
-          "v${manager.currentVersionName()} → v${release.normalizedVersion}",
-          style = MaterialTheme.typography.titleSmall,
-          color = MaterialTheme.colorScheme.primary,
-          fontWeight = FontWeight.SemiBold,
-        )
+      if (release.publishedAt.isNotBlank()) {
+        UpdateMetaRow("发布时间", formatReleaseDate(release.publishedAt))
       }
-    },
-    text = {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(max = 430.dp)
-          .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        if (release.publishedAt.isNotBlank()) {
-          UpdateMetaRow("发布时间", formatReleaseDate(release.publishedAt))
+      selectedAsset?.let { asset ->
+        UpdateMetaRow("安装包", asset.name)
+        if (asset.size > 0L) {
+          UpdateMetaRow("文件大小", MediaFormatter.formatFileSize(asset.size))
         }
-        selectedAsset?.let { asset ->
-          UpdateMetaRow("安装包", asset.name)
-          if (asset.size > 0L) {
-            UpdateMetaRow("文件大小", MediaFormatter.formatFileSize(asset.size))
-          }
-        }
+      }
 
-        if (apkAssets.size > 1) {
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("选择架构包", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              apkAssets.forEach { asset ->
-                val shortLabel = when {
-                  asset.name.contains("arm64", ignoreCase = true) -> "ARM64 手机版"
-                  asset.name.contains("universal", ignoreCase = true) -> "全架构通用版"
-                  else -> asset.name
-                }
-                FilterChip(
-                  selected = selectedAsset?.downloadUrl == asset.downloadUrl,
-                  enabled = !isDownloading,
-                  onClick = { selectedAsset = asset },
-                  label = { Text(shortLabel, style = MaterialTheme.typography.labelSmall) },
+      if (apkAssets.size > 1) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text("选择架构包", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            apkAssets.forEach { asset ->
+              val shortLabel = when {
+                asset.name.contains("arm64", ignoreCase = true) -> "ARM64 手机版"
+                asset.name.contains("universal", ignoreCase = true) -> "全架构通用版"
+                else -> asset.name
+              }
+              val sel = selectedAsset?.downloadUrl == asset.downloadUrl
+              KangLiquidButton(
+                onClick = { selectedAsset = asset },
+                enabled = !isDownloading,
+                tint = if (sel) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                height = 34.dp,
+              ) {
+                Text(
+                  shortLabel,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
                 )
               }
             }
           }
         }
+      }
 
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+          "下载通道（${KangUpdateMirrors.displayName(mirrorId, customMirror)}）",
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          KangUpdateMirrors.presets
+            .filter { it.id != KangUpdateMirrors.ID_CUSTOM || KangUpdateMirrors.isValidCustomPrefix(customMirror) }
+            .forEach { preset ->
+              val sel = mirrorId == preset.id
+              KangLiquidButton(
+                onClick = { mirrorIdPref.set(preset.id) },
+                enabled = !isDownloading,
+                tint = if (sel) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                height = 32.dp,
+              ) {
+                Text(
+                  preset.label,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                )
+              }
+            }
+        }
+      }
+
+      when (val dl = downloadState) {
+        is KangDownloadUiState.Downloading -> {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val progressText = if (dl.progress.totalBytes > 0L) {
+              val pct = ((dl.progress.fraction ?: 0f) * 100).toInt()
+              "正在下载 $pct%（${MediaFormatter.formatFileSize(dl.progress.bytesRead)} / ${MediaFormatter.formatFileSize(dl.progress.totalBytes)}）"
+            } else {
+              "正在下载 ${MediaFormatter.formatFileSize(dl.progress.bytesRead)}…"
+            }
+            Text(progressText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+            val frac = dl.progress.fraction
+            if (frac != null) {
+              LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+            } else {
+              LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+          }
+        }
+        else -> {
+          val readyFile = readyApkFile
+          val asset = selectedAsset
+          if (readyFile != null && asset != null) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Default.CheckCircle,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(16.dp),
+                )
+                Text(
+                  "已下载（${MediaFormatter.formatFileSize(readyFile.length())}），可直接安装",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.primary,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
+              TextButton(
+                onClick = {
+                  KangUpdateCoordinator.startDownloadAndInstall(
+                    context = context,
+                    asset = asset,
+                    mirrorPrefix = activeMirrorPrefix,
+                    forceRedownload = true,
+                  )
+                },
+              ) {
+                Text("重新下载")
+              }
+            }
+          } else if (dl is KangDownloadUiState.Failed) {
+            Text(
+              dl.message,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+            )
+          }
+        }
+      }
+
+      if (release.body.isNotBlank()) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Text(
-            "下载通道（${KangUpdateMirrors.displayName(mirrorId, customMirror)}）",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            "更新内容",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
           )
-          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            KangUpdateMirrors.presets
-              .filter { it.id != KangUpdateMirrors.ID_CUSTOM || KangUpdateMirrors.isValidCustomPrefix(customMirror) }
-              .forEach { preset ->
-                FilterChip(
-                  selected = mirrorId == preset.id,
-                  enabled = !isDownloading,
-                  onClick = { mirrorIdPref.set(preset.id) },
-                  label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
-                )
-              }
-          }
-        }
-
-        when (val dl = downloadState) {
-          is KangDownloadUiState.Downloading -> {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              val progressText = if (dl.progress.totalBytes > 0L) {
-                val pct = ((dl.progress.fraction ?: 0f) * 100).toInt()
-                "正在下载 $pct%（${MediaFormatter.formatFileSize(dl.progress.bytesRead)} / ${MediaFormatter.formatFileSize(dl.progress.totalBytes)}）"
-              } else {
-                "正在下载 ${MediaFormatter.formatFileSize(dl.progress.bytesRead)}…"
-              }
-              Text(progressText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
-              val frac = dl.progress.fraction
-              if (frac != null) {
-                LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-              } else {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-              }
-            }
-          }
-          else -> {
-            val readyFile = readyApkFile
-            val asset = selectedAsset
-            if (readyFile != null && asset != null) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
-                  modifier = Modifier.weight(1f),
-                ) {
-                  Icon(
-                    imageVector = Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp),
-                  )
-                  Text(
-                    "已下载（${MediaFormatter.formatFileSize(readyFile.length())}），可直接安装",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                  )
-                }
-                TextButton(
-                  onClick = {
-                    KangUpdateCoordinator.startDownloadAndInstall(
-                      context = context,
-                      asset = asset,
-                      mirrorPrefix = activeMirrorPrefix,
-                      forceRedownload = true,
-                    )
-                  },
-                ) {
-                  Text("重新下载")
-                }
-              }
-            } else if (dl is KangDownloadUiState.Failed) {
-              Text(
-                dl.message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-              )
-            }
-          }
-        }
-
-        if (release.body.isNotBlank()) {
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-              "更新内容",
-              style = MaterialTheme.typography.titleSmall,
-              color = MaterialTheme.colorScheme.primary,
-              fontWeight = FontWeight.SemiBold,
-            )
-            MarkdownText(
-              markdown = release.body,
-              style = MaterialTheme.typography.bodySmall,
-              modifier = Modifier.fillMaxWidth(),
-            )
-          }
+          MarkdownText(
+            markdown = release.body,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.fillMaxWidth(),
+          )
         }
       }
-    },
-    confirmButton = {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val asset = selectedAsset
-        if (isDownloading) {
-          OutlinedButton(onClick = { KangUpdateCoordinator.cancelDownload() }, shape = CircleShape) {
-            Text("取消下载")
-          }
-        } else if (asset != null) {
-          OutlinedButton(
+    }
+
+    // Liquid glass dialog actions
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      val asset = selectedAsset
+      if (isDownloading) {
+        KangLiquidButton(
+          onClick = { KangUpdateCoordinator.cancelDownload() },
+          modifier = Modifier.fillMaxWidth(),
+          height = 44.dp,
+        ) {
+          Text("取消下载", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+        }
+      } else if (asset != null) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          KangLiquidButton(
             onClick = {
               val targetUrl = KangUpdateMirrors.applyMirror(asset.downloadUrl, activeMirrorPrefix)
               openUrlExternally(context, targetUrl)
             },
-            shape = CircleShape,
+            modifier = Modifier.weight(1f),
+            height = 44.dp,
           ) {
-            Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
-            Text("浏览器", modifier = Modifier.padding(start = 4.dp))
+            Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
+            Text("浏览器", color = MaterialTheme.colorScheme.onSurface)
           }
           val readyFile = readyApkFile
           if (readyFile != null) {
-            Button(
-              onClick = {
-                KangUpdateCoordinator.launchInstaller(context, manager, readyFile)
-              },
-              shape = CircleShape,
+            KangLiquidButton(
+              onClick = { KangUpdateCoordinator.launchInstaller(context, manager, readyFile) },
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.weight(1.3f),
+              height = 44.dp,
             ) {
-              Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
-              Text("立即安装", modifier = Modifier.padding(start = 6.dp))
+              Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+              Text("立即安装", fontWeight = FontWeight.SemiBold, color = Color.White)
             }
           } else {
-            Button(
-              onClick = {
-                KangUpdateCoordinator.startDownloadAndInstall(context, asset, activeMirrorPrefix)
-              },
-              shape = CircleShape,
+            KangLiquidButton(
+              onClick = { KangUpdateCoordinator.startDownloadAndInstall(context, asset, activeMirrorPrefix) },
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.weight(1.3f),
+              height = 44.dp,
             ) {
-              Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-              Text("下载更新", modifier = Modifier.padding(start = 6.dp))
+              Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+              Text("下载更新", fontWeight = FontWeight.SemiBold, color = Color.White)
             }
           }
-        } else {
-          Button(
-            onClick = {
-              val targetUrl = KangUpdateMirrors.applyMirror(release.htmlUrl, activeMirrorPrefix)
-              openUrlExternally(context, targetUrl)
-            },
-            shape = CircleShape,
-          ) {
-            Text("打开发布页")
-          }
         }
-      }
-    },
-    dismissButton = {
-      if (!isDownloading) {
-        Row {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
           TextButton(onClick = onIgnore) { Text("忽略此版") }
           TextButton(onClick = onDismiss) { Text("稍后") }
         }
+      } else {
+        KangLiquidButton(
+          onClick = {
+            val targetUrl = KangUpdateMirrors.applyMirror(release.htmlUrl, activeMirrorPrefix)
+            openUrlExternally(context, targetUrl)
+          },
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.fillMaxWidth(),
+          height = 44.dp,
+        ) {
+          Text("打开发布页", fontWeight = FontWeight.SemiBold, color = Color.White)
+        }
       }
-    },
-  )
+    }
+  }
 }
 
 @Composable

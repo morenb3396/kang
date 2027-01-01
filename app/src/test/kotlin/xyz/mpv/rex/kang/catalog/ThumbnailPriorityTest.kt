@@ -2,57 +2,90 @@ package xyz.mpv.rex.kang.catalog
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicBoolean
 
 class ThumbnailPriorityTest {
   @Test
-  fun activePageWaitersJumpAheadOfBackgroundPages() = runBlocking {
-    var activePage = 2L
-    val pool = PriorityPermitPool(permits = 1, activeTokenProvider = { activePage })
+  fun visibleWaitersJumpAheadOfPrefetchWaitersAndPreferNewest() = runBlocking {
+    val pool = PriorityPermitPool(permits = 1, activeTokenProvider = { 2L })
     val gate = CompletableDeferred<Unit>()
     val order = mutableListOf<String>()
 
     val holder = launch(start = CoroutineStart.UNDISPATCHED) {
-      pool.withPermit(pageToken = 1L) {
+      pool.withPermit(pageToken = 2L, tier = ThumbnailTier.VISIBLE) {
         gate.await()
       }
     }
 
-    val staleOld = launch(start = CoroutineStart.UNDISPATCHED) {
-      pool.withPermit(pageToken = 1L) {
-        order += "stale-1"
+    val prefetchOld = launch(start = CoroutineStart.UNDISPATCHED) {
+      pool.withPermit(pageToken = 2L, tier = ThumbnailTier.PREFETCH) {
+        order += "prefetch-1"
       }
     }
-    val staleNew = launch(start = CoroutineStart.UNDISPATCHED) {
-      pool.withPermit(pageToken = 1L) {
-        order += "stale-2"
+    val prefetchNew = launch(start = CoroutineStart.UNDISPATCHED) {
+      pool.withPermit(pageToken = 2L, tier = ThumbnailTier.PREFETCH) {
+        order += "prefetch-2"
       }
     }
-    val activeOld = launch(start = CoroutineStart.UNDISPATCHED) {
-      pool.withPermit(pageToken = 2L) {
-        order += "active-1"
+    val visibleOld = launch(start = CoroutineStart.UNDISPATCHED) {
+      pool.withPermit(pageToken = 2L, tier = ThumbnailTier.VISIBLE) {
+        order += "visible-1"
       }
     }
-    val activeNew = launch(start = CoroutineStart.UNDISPATCHED) {
-      pool.withPermit(pageToken = 2L) {
-        order += "active-2"
+    val visibleNew = launch(start = CoroutineStart.UNDISPATCHED) {
+      pool.withPermit(pageToken = 2L, tier = ThumbnailTier.VISIBLE) {
+        order += "visible-2"
       }
     }
 
     gate.complete(Unit)
     holder.join()
-    staleOld.join()
-    staleNew.join()
-    activeOld.join()
-    activeNew.join()
+    prefetchOld.join()
+    prefetchNew.join()
+    visibleOld.join()
+    visibleNew.join()
 
-    // Active page runs before stale page, and newest visible waiter runs first within each tier.
-    assertEquals(listOf("active-2", "active-1", "stale-2", "stale-1"), order)
+    assertEquals(listOf("visible-2", "visible-1", "prefetch-2", "prefetch-1"), order)
+  }
+
+  @Test
+  fun switchingActivePageImmediatelyPreemptsPreviousPageTasks() = runBlocking {
+    val pageA = KangThumbnailPriority.allocateToken()
+    val pageB = KangThumbnailPriority.allocateToken()
+    val preempted = AtomicBoolean(false)
+    val started = CompletableDeferred<Unit>()
+
+    try {
+      KangThumbnailPriority.enterPage(pageA)
+      val jobA = launch(start = CoroutineStart.UNDISPATCHED) {
+        KangThumbnailPriority.withForegroundLoad(
+          pageToken = pageA,
+          tier = ThumbnailTier.VISIBLE,
+          onPreempt = { preempted.set(true) },
+        ) {
+          started.complete(Unit)
+          awaitCancellation()
+        }
+      }
+      started.await()
+      assertTrue(KangThumbnailPriority.activeForegroundLoadCount() >= 1)
+
+      // Switching to page B must immediately trigger onPreempt and cancel page A's task.
+      KangThumbnailPriority.enterPage(pageB)
+      jobA.join()
+      assertTrue(preempted.get())
+      assertTrue(jobA.isCancelled)
+    } finally {
+      KangThumbnailPriority.leavePage(pageB)
+      KangThumbnailPriority.leavePage(pageA)
+    }
   }
 
   @Test
@@ -86,7 +119,6 @@ class ThumbnailPriorityTest {
 
     assertEquals(listOf("survivor"), order)
 
-    // Verify permit is fully returned to the pool after completion.
     var ranAfter = false
     pool.withPermit(pageToken = 1L) {
       ranAfter = true

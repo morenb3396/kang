@@ -29,7 +29,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import xyz.mpv.rex.domain.browser.PathComponent
+import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.KangGlassTier
+import xyz.mpv.rex.ui.theme.LocalKangGlassMode
+import xyz.mpv.rex.ui.theme.kangGlass
 import xyz.mpv.rex.ui.theme.pillShape
+import androidx.compose.foundation.layout.Box
 
 @Composable
 fun BreadcrumbNavigation(
@@ -51,13 +56,21 @@ fun BreadcrumbNavigation(
     )
   }
 
-  Surface(
+  val glass = LocalKangGlassMode.current != KangGlassMode.Off
+  Box(
     modifier = modifier
       .fillMaxWidth()
-      .padding(horizontal = 12.dp, vertical = 4.dp),
+      .padding(horizontal = 12.dp, vertical = 4.dp)
+      .then(
+        if (glass) Modifier.kangGlass(pillShape, emphasized = true, tier = KangGlassTier.Chrome)
+        else Modifier,
+      ),
+  ) {
+  Surface(
+    modifier = Modifier.fillMaxWidth(),
     shape = pillShape,
-    color = MaterialTheme.colorScheme.surfaceContainerLow,
-    tonalElevation = 1.dp,
+    color = if (glass) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow,
+    tonalElevation = if (glass) 0.dp else 1.dp,
   ) {
     Row(
       modifier = Modifier
@@ -135,5 +148,6 @@ fun BreadcrumbNavigation(
         }
       }
     }
+  }
   }
 }

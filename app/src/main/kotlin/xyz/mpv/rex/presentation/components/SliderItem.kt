@@ -22,6 +22,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.KangLiquidSlider
+import xyz.mpv.rex.ui.theme.LocalKangGlassMode
 import xyz.mpv.rex.ui.theme.spacing
 
 @Composable
@@ -63,19 +66,34 @@ fun SliderItem(
       )
     }
 
-    Slider(
-      value = value.toFloat(),
-      onValueChange = {
-        val newValue = it.toInt()
-        if (newValue != value) {
-          onChange(newValue)
-          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
-      },
-      modifier = Modifier.fillMaxWidth(),
-      valueRange = min.toFloat()..max.toFloat(),
-      steps = max - min,
-    )
+    if (LocalKangGlassMode.current != KangGlassMode.Off) {
+      KangLiquidSlider(
+        value = value.toFloat(),
+        onValueChange = {
+          val newValue = kotlin.math.round(it).toInt().coerceIn(min, max)
+          if (newValue != value) {
+            onChange(newValue)
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        valueRange = min.toFloat()..max.toFloat(),
+      )
+    } else {
+      Slider(
+        value = value.toFloat(),
+        onValueChange = {
+          val newValue = it.toInt()
+          if (newValue != value) {
+            onChange(newValue)
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        valueRange = min.toFloat()..max.toFloat(),
+        steps = max - min,
+      )
+    }
   }
 }
 
@@ -119,19 +137,33 @@ fun SliderItem(
       )
     }
 
-    Slider(
-      value = value,
-      onValueChange = {
-        val newValue = it
-        if (newValue != value) {
-          onChange(newValue)
-          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
-      },
-      modifier = Modifier.fillMaxWidth(),
-      valueRange = min..max,
-      steps = steps,
-    )
+    if (LocalKangGlassMode.current != KangGlassMode.Off) {
+      KangLiquidSlider(
+        value = value,
+        onValueChange = {
+          if (it != value) {
+            onChange(it)
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        valueRange = min..max,
+      )
+    } else {
+      Slider(
+        value = value,
+        onValueChange = {
+          val newValue = it
+          if (newValue != value) {
+            onChange(newValue)
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        valueRange = min..max,
+        steps = steps,
+      )
+    }
   }
 }
 

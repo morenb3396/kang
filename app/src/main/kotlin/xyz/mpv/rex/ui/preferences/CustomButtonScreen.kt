@@ -227,8 +227,11 @@ object CustomButtonScreen : Screen {
         }
 
         Scaffold(
+          containerColor = androidx.compose.ui.graphics.Color.Transparent,
+          contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
             topBar = {
                 TopAppBar(
+                  colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent, scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent),
                     title = {
                         Column {
                             Text(
@@ -253,9 +256,6 @@ object CustomButtonScreen : Screen {
                             )
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ),
                 )
             },
         ) { padding ->
@@ -643,6 +643,7 @@ fun ButtonSlotCard(
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Column(Modifier.fillMaxSize()) {
                     TopAppBar(
+                      colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent, scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent),
                         title = {
                             Text(
                                 text       = fieldLabel,
@@ -939,8 +940,11 @@ fun ImportSelectionScreen(
     onDismiss: () -> Unit,
 ) {
     Scaffold(
+      containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
         topBar = {
             TopAppBar(
+              colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent, scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent),
                 title = {
                     Column {
                         Text(
@@ -984,9 +988,6 @@ fun ImportSelectionScreen(
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
             )
         }
     ) { padding ->

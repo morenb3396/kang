@@ -86,6 +86,8 @@ object FoldersPreferencesScreen : Screen {
     val blacklistedFoldersList = remember(blacklistedFolders) { blacklistedFolders.toList() }
 
     Scaffold(
+      containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
       topBar = {
         BrowserTopBar(
           title = stringResource(R.string.pref_folders_title),

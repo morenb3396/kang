@@ -2,6 +2,8 @@ package xyz.mpv.rex.kang.catalog
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -9,6 +11,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.repository.NetworkRepository
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.FileNotFoundException
@@ -19,9 +22,12 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicReference
 
 private const val MAX_IMAGE_BYTES = 48 * 1024 * 1024
 private const val GPU_SAFE_MAX_EDGE = 4096
+private const val EXIF_HEAD_BYTES = 64 * 1024
+private const val EXIF_THUMB_MIN_EDGE = 160
 
 internal suspend fun loadSmbImageBitmap(
   repository: NetworkRepository,
@@ -29,34 +35,112 @@ internal suspend fun loadSmbImageBitmap(
   path: String,
   target: Int,
   pageToken: Long = KangThumbnailPriority.currentActiveToken(),
+  tier: ThumbnailTier = ThumbnailTier.VISIBLE,
 ): Bitmap = withContext(Dispatchers.IO) {
   currentCoroutineContext().ensureActive()
-  KangThumbnailPriority.imageDecodePool.withPermit(pageToken) {
-    currentCoroutineContext().ensureActive()
-    val bytes = readSmbBytesWithRetry(repository, connection, path)
-    currentCoroutineContext().ensureActive()
-    require(bytes.isNotEmpty()) { "图片文件为空" }
+  val activeStreamRef = AtomicReference<InputStream?>(null)
+  KangThumbnailPriority.withForegroundLoad(
+    pageToken = pageToken,
+    tier = tier,
+    onPreempt = { runCatching { activeStreamRef.getAndSet(null)?.close() } },
+  ) {
+    KangThumbnailPriority.imageDecodePool.withPermit(pageToken, tier) {
+      currentCoroutineContext().ensureActive()
+      val safeTarget = target.coerceIn(256, GPU_SAFE_MAX_EDGE)
 
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    require(bounds.outWidth > 0 && bounds.outHeight > 0) { "无法解析图片尺寸" }
-
-    val safeTarget = target.coerceIn(256, GPU_SAFE_MAX_EDGE)
-    val sample = computeImageSampleSize(bounds.outWidth, bounds.outHeight, safeTarget)
-    val options = BitmapFactory.Options().apply {
-      inSampleSize = sample
-      inPreferredConfig = Bitmap.Config.ARGB_8888
-    }
-    try {
-      requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)) { "图片解码失败" }
-    } catch (_: OutOfMemoryError) {
-      val fallback = BitmapFactory.Options().apply {
-        inSampleSize = (sample * 2).coerceAtLeast(2)
-        inPreferredConfig = Bitmap.Config.RGB_565
+      // Fast path for JPEG thumbnails: read only first 64 KiB and decode embedded EXIF thumbnail
+      // (cuts network payload by 50x-150x on multi-megabyte photos!).
+      if (safeTarget <= 600 && isJpegPath(path)) {
+        val head = runCatching {
+          repository.readFileHead(connection, path, EXIF_HEAD_BYTES).getOrNull()
+        }.getOrNull()
+        currentCoroutineContext().ensureActive()
+        if (head != null && head.isNotEmpty()) {
+          tryDecodeExifThumbnail(head)?.let { return@withPermit it }
+          // If the entire JPEG fit inside 64 KiB, decode it directly with zero second SMB round-trip!
+          if (head.size < EXIF_HEAD_BYTES) {
+            decodeScaledBitmapWithExif(head, safeTarget)?.let { return@withPermit it }
+          }
+        }
       }
-      requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, fallback)) { "图片解码失败" }
+
+      val bytes = readSmbBytesWithRetry(repository, connection, path, activeStreamRef)
+      currentCoroutineContext().ensureActive()
+      require(bytes.isNotEmpty()) { "图片文件为空" }
+
+      decodeScaledBitmapWithExif(bytes, safeTarget) ?: error("图片解码失败")
     }
   }
+}
+
+private fun isJpegPath(path: String): Boolean {
+  val ext = path.substringAfterLast('.', "").lowercase()
+  return ext == "jpg" || ext == "jpeg"
+}
+
+private fun tryDecodeExifThumbnail(headBytes: ByteArray): Bitmap? {
+  return runCatching {
+    val exif = ExifInterface(ByteArrayInputStream(headBytes))
+    val thumbBytes = exif.thumbnailBytes ?: return null
+    val bmp = BitmapFactory.decodeByteArray(thumbBytes, 0, thumbBytes.size) ?: return null
+    if (maxOf(bmp.width, bmp.height) < EXIF_THUMB_MIN_EDGE) {
+      bmp.recycle()
+      return null
+    }
+    applyExifOrientation(bmp, exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL))
+  }.getOrNull()
+}
+
+private fun decodeScaledBitmapWithExif(bytes: ByteArray, safeTarget: Int): Bitmap? {
+  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+  BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+  require(bounds.outWidth > 0 && bounds.outHeight > 0) { "无法解析图片尺寸" }
+
+  val sample = computeImageSampleSize(bounds.outWidth, bounds.outHeight, safeTarget)
+  val options = BitmapFactory.Options().apply {
+    inSampleSize = sample
+    inPreferredConfig = Bitmap.Config.ARGB_8888
+  }
+  val decoded = try {
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+  } catch (_: OutOfMemoryError) {
+    val fallback = BitmapFactory.Options().apply {
+      inSampleSize = (sample * 2).coerceAtLeast(2)
+      inPreferredConfig = Bitmap.Config.RGB_565
+    }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, fallback)
+  } ?: return null
+
+  val orientation = runCatching {
+    ExifInterface(ByteArrayInputStream(bytes))
+      .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+  }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+  return applyExifOrientation(decoded, orientation)
+}
+
+private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+  val matrix = Matrix()
+  when (orientation) {
+    ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+    ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+    ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+    ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+    ExifInterface.ORIENTATION_TRANSPOSE -> {
+      matrix.postRotate(90f)
+      matrix.postScale(-1f, 1f)
+    }
+    ExifInterface.ORIENTATION_TRANSVERSE -> {
+      matrix.postRotate(270f)
+      matrix.postScale(-1f, 1f)
+    }
+    else -> return bitmap
+  }
+  return runCatching {
+    val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    if (rotated !== bitmap) bitmap.recycle()
+    rotated
+  }.getOrDefault(bitmap)
 }
 
 internal fun friendlySmbImageError(error: Throwable?): String {
@@ -88,20 +172,27 @@ private suspend fun readSmbBytesWithRetry(
   repository: NetworkRepository,
   connection: NetworkConnection,
   path: String,
+  activeStreamRef: AtomicReference<InputStream?>,
 ): ByteArray {
   var lastError: Exception? = null
   repeat(2) { attempt ->
     currentCoroutineContext().ensureActive()
     try {
-      return repository.openFile(connection, path).getOrThrow().use { stream ->
-        readBoundedBytes(stream)
+      val opened = repository.openFile(connection, path).getOrThrow()
+      activeStreamRef.set(opened)
+      return try {
+        opened.use { stream ->
+          readBoundedBytes(stream)
+        }
+      } finally {
+        activeStreamRef.compareAndSet(opened, null)
       }
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (e: Exception) {
+      currentCoroutineContext().ensureActive()
       lastError = e
       if (attempt == 0) {
-        currentCoroutineContext().ensureActive()
         runCatching { repository.connect(connection, silent = true, forceReconnect = true) }
       }
     }

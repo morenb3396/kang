@@ -28,6 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PushPin
@@ -41,6 +43,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.ui.graphics.Color
+import xyz.mpv.rex.ui.theme.KangGlassTier
+import xyz.mpv.rex.ui.theme.KangLiquidButton
+import xyz.mpv.rex.ui.theme.kangGlass
+import xyz.mpv.rex.ui.theme.kangJellyClickable
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -105,7 +114,9 @@ data class NetworkBrowserScreen(
   @Composable
   override fun Content() {
     xyz.mpv.rex.kang.catalog.ProvideActiveThumbnailPage(key = connectionId to currentPath) {
-      ContentBody()
+      xyz.mpv.rex.ui.theme.KangAmbientBackdropContainer {
+        ContentBody()
+      }
     }
   }
 
@@ -152,6 +163,17 @@ data class NetworkBrowserScreen(
     val isCurrentPinned = remember(pinnedFolders, connectionId, currentPath) {
       KangPinnedFoldersStore.isPinned(pinnedFolders, connectionId, currentPath)
     }
+    val catalogDirs by remember(database) { database.catalogDao().observeAll() }
+      .collectAsState(initial = emptyList())
+    val normalizedPath = remember(currentPath) { normalizeRemotePath(currentPath) }
+    val currentCatalogId = remember(connectionId, normalizedPath) {
+      xyz.mpv.rex.kang.catalog.stableCatalogId(connectionId, normalizedPath)
+    }
+    val existingCatalogDir = remember(catalogDirs, currentCatalogId) {
+      catalogDirs.firstOrNull { it.id == currentCatalogId }
+    }
+    val isCurrentFavorited = existingCatalogDir?.favorite == true
+    val favoriteScope = androidx.compose.runtime.rememberCoroutineScope()
 
     var selectedImage by remember(connectionId, currentPath) { mutableStateOf<NetworkFile?>(null) }
     var galleryLaunchMode by remember(connectionId, currentPath) { mutableStateOf<KangGalleryMode?>(null) }
@@ -163,7 +185,6 @@ data class NetworkBrowserScreen(
     val isRefreshing = remember { mutableStateOf(false) }
     val sortDialogOpen = rememberSaveable { mutableStateOf(false) }
 
-    val normalizedPath = remember(currentPath) { normalizeRemotePath(currentPath) }
     val topBarTitle = remember(normalizedPath, connectionName) {
       normalizedPath.trim('/').substringAfterLast('/').ifBlank { connectionName }
     }
@@ -182,6 +203,8 @@ data class NetworkBrowserScreen(
     }
 
     Scaffold(
+      containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
       topBar = {
         BrowserTopBar(
           title = topBarTitle,
@@ -218,6 +241,7 @@ data class NetworkBrowserScreen(
           connectionName = connectionName,
           currentPath = normalizedPath,
           isPinned = isCurrentPinned,
+          isFavorited = isCurrentFavorited,
           onNavigateToPath = { targetPath ->
             if (normalizeRemotePath(targetPath) == normalizedPath) return@NetworkBreadcrumbBar
             val targetNorm = normalizeRemotePath(targetPath)
@@ -240,6 +264,47 @@ data class NetworkBrowserScreen(
               )
             }
           },
+          onToggleFavorite = {
+            val nowFav = !isCurrentFavorited
+            favoriteScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+              val existing = existingCatalogDir
+              if (existing != null) {
+                database.catalogDao().setFavorite(existing.id, nowFav)
+              } else {
+                val imgCount = images.size
+                val vidCount = videos.size
+                val catalogType = when {
+                  imgCount > 0 && vidCount > 0 -> xyz.mpv.rex.kang.catalog.CatalogType.MIXED
+                  imgCount > 0 -> xyz.mpv.rex.kang.catalog.CatalogType.IMAGES
+                  else -> xyz.mpv.rex.kang.catalog.CatalogType.VIDEOS
+                }
+                val now = System.currentTimeMillis()
+                database.catalogDao().upsertAll(
+                  listOf(
+                    xyz.mpv.rex.kang.catalog.CatalogDirectory(
+                      id = currentCatalogId,
+                      rootId = "manual:$connectionId",
+                      serverId = connectionId,
+                      path = normalizedPath,
+                      displayName = topBarTitle,
+                      type = catalogType,
+                      imageCount = imgCount,
+                      videoCount = vidCount,
+                      favorite = nowFav,
+                      availability = xyz.mpv.rex.kang.catalog.CatalogAvailability.AVAILABLE,
+                      lastSuccessfulScan = now,
+                      generation = now,
+                    ),
+                  ),
+                )
+              }
+            }
+            Toast.makeText(
+              context,
+              if (nowFav) "已收藏该目录" else "已取消收藏目录",
+              Toast.LENGTH_SHORT,
+            ).show()
+          },
           onTogglePin = {
             val nowPinned = KangPinnedFoldersStore.toggle(
               prefs = preferenceStore,
@@ -256,24 +321,35 @@ data class NetworkBrowserScreen(
         )
 
         AnimatedVisibility(visible = searchOpen) {
-          OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("搜索当前目录的文件夹、视频或图片…") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            trailingIcon = {
-              if (searchQuery.isNotEmpty()) {
-                IconButton(onClick = { searchQuery = "" }) {
-                  Icon(Icons.Filled.Close, contentDescription = "清空", modifier = Modifier.size(18.dp))
-                }
-              }
-            },
-            singleLine = true,
-            shape = CircleShape,
+          Box(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 14.dp, vertical = 6.dp),
-          )
+              .padding(horizontal = 14.dp, vertical = 6.dp)
+              .kangGlass(CircleShape, emphasized = true, tier = KangGlassTier.Chrome),
+          ) {
+            OutlinedTextField(
+              value = searchQuery,
+              onValueChange = { searchQuery = it },
+              placeholder = { Text("搜索当前目录的文件夹、视频或图片…") },
+              leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+              trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                  IconButton(onClick = { searchQuery = "" }) {
+                    Icon(Icons.Filled.Close, contentDescription = "清空", modifier = Modifier.size(18.dp))
+                  }
+                }
+              },
+              singleLine = true,
+              shape = CircleShape,
+              colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent,
+              ),
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
         }
 
         NetworkBrowserContent(
@@ -347,7 +423,9 @@ private fun NetworkBreadcrumbBar(
   connectionName: String,
   currentPath: String,
   isPinned: Boolean,
+  isFavorited: Boolean,
   onNavigateToPath: (String) -> Unit,
+  onToggleFavorite: () -> Unit,
   onTogglePin: () -> Unit,
 ) {
   val segments = remember(currentPath) {
@@ -395,20 +473,48 @@ private fun NetworkBreadcrumbBar(
       }
     }
 
-    Surface(
-      onClick = onTogglePin,
-      shape = CircleShape,
-      color = if (isPinned) {
-        MaterialTheme.colorScheme.primaryContainer
-      } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-      },
-      contentColor = if (isPinned) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-      } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-      },
+    Box(
+      modifier = Modifier
+        .kangGlass(
+          shape = CircleShape,
+          base = if (isFavorited) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+          emphasized = isFavorited,
+          tier = KangGlassTier.Chrome,
+        )
+        .kangJellyClickable(targetScale = 0.92f, onClick = onToggleFavorite),
     ) {
+      val favTint = if (isFavorited) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+      Row(
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+      ) {
+        Icon(
+          imageVector = if (isFavorited) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+          contentDescription = if (isFavorited) "取消收藏目录" else "收藏当前目录",
+          tint = favTint,
+          modifier = Modifier.size(14.dp),
+        )
+        Text(
+          text = if (isFavorited) "已收藏" else "收藏",
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = favTint,
+        )
+      }
+    }
+
+    Box(
+      modifier = Modifier
+        .kangGlass(
+          shape = CircleShape,
+          base = if (isPinned) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+          emphasized = isPinned,
+          tier = KangGlassTier.Chrome,
+        )
+        .kangJellyClickable(targetScale = 0.92f, onClick = onTogglePin),
+    ) {
+      val pinTint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
       Row(
         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -417,12 +523,14 @@ private fun NetworkBreadcrumbBar(
         Icon(
           imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
           contentDescription = if (isPinned) "取消首页置顶" else "置顶到首页",
+          tint = pinTint,
           modifier = Modifier.size(14.dp),
         )
         Text(
           text = if (isPinned) "已置顶" else "置顶",
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.SemiBold,
+          color = pinTint,
         )
       }
     }
@@ -435,25 +543,23 @@ private fun BreadcrumbChip(
   isCurrent: Boolean,
   onClick: () -> Unit,
 ) {
-  Surface(
-    onClick = onClick,
-    enabled = !isCurrent,
-    shape = CircleShape,
-    color = if (isCurrent) {
-      MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-    } else {
-      MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
-    },
-    contentColor = if (isCurrent) {
-      MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-      MaterialTheme.colorScheme.onSurfaceVariant
-    },
+  Box(
+    modifier = Modifier
+      .kangGlass(
+        shape = CircleShape,
+        base = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        emphasized = isCurrent,
+        tier = KangGlassTier.Chrome,
+      )
+      .then(
+        if (!isCurrent) Modifier.kangJellyClickable(targetScale = 0.93f, onClick = onClick) else Modifier,
+      ),
   ) {
     Text(
       text = label,
       style = MaterialTheme.typography.labelMedium,
       fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+      color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -552,6 +658,61 @@ private fun NetworkBrowserContent(
 
     else -> {
       val networkListState = remember { LazyListState() }
+      val thumbCache = koinInject<xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader>()
+      val thumbnailRepository = koinInject<xyz.mpv.rex.domain.thumbnail.ThumbnailRepository>()
+      val pageToken = xyz.mpv.rex.kang.catalog.LocalThumbnailPageToken.current
+      val isPageActive = xyz.mpv.rex.kang.catalog.rememberIsActiveThumbnailPage()
+
+      // Lookahead viewport prefetcher: concentrates spare bandwidth on the next 4 upcoming media items
+      // just below the viewport (lower priority than visible items) so scrolling reveals ready covers.
+      LaunchedEffect(networkListState, connection, videos, images, isPageActive, uiSettings.showNetworkThumbnails) {
+        val conn = connection ?: return@LaunchedEffect
+        if (!isPageActive) return@LaunchedEffect
+        val folderSectionCount = if (folders.isNotEmpty()) folders.size + 1 else 0
+        val videoHeaderOffset = folderSectionCount + if (videos.isNotEmpty()) 1 else 0
+        val imageHeaderOffset = videoHeaderOffset + videos.size + if (images.isNotEmpty()) 1 else 0
+        androidx.compose.runtime.snapshotFlow {
+          networkListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        }.collect { lastVisible ->
+          kotlinx.coroutines.delay(90L)
+          for (lookahead in 1..4) {
+            val targetIdx = lastVisible + lookahead
+            if (images.isNotEmpty() && targetIdx >= imageHeaderOffset) {
+              val imgIdx = targetIdx - imageHeaderOffset
+              val img = images.getOrNull(imgIdx) ?: continue
+              val key = "${conn.id}:320:${img.lastModified}:${img.path}"
+              if (thumbCache.get(key) == null && thumbCache.getOrLoadFromDisk(key) == null) {
+                runCatching {
+                  val bmp = xyz.mpv.rex.kang.catalog.loadSmbImageBitmap(
+                    repository = repository,
+                    connection = conn,
+                    path = img.path,
+                    target = 320,
+                    pageToken = pageToken,
+                    tier = xyz.mpv.rex.kang.catalog.ThumbnailTier.PREFETCH,
+                  )
+                  thumbCache.putAndPersist(key, bmp)
+                }
+              }
+            } else if (uiSettings.showNetworkThumbnails && videos.isNotEmpty() && targetIdx >= videoHeaderOffset && targetIdx < videoHeaderOffset + videos.size) {
+              val vid = videos.getOrNull(targetIdx - videoHeaderOffset) ?: continue
+              if (thumbnailRepository.getThumbnailViaProxyFromMemory(conn.id, vid.path, 400) == null) {
+                runCatching {
+                  thumbnailRepository.getThumbnailViaProxy(
+                    path = vid.path,
+                    name = vid.name,
+                    size = vid.size,
+                    connection = conn,
+                    dimension = 400,
+                    pageToken = pageToken,
+                    tier = xyz.mpv.rex.kang.catalog.ThumbnailTier.PREFETCH,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
 
       val isAtTop by remember {
         derivedStateOf {
@@ -644,52 +805,57 @@ private fun NetworkBrowserContent(
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold,
                   )
-                  Surface(
+                  KangLiquidButton(
                     onClick = onMangaModeClick,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = MaterialTheme.colorScheme.primary,
+                    height = 36.dp,
                   ) {
-                    Row(
-                      modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                      Icon(
-                        Icons.AutoMirrored.Filled.MenuBook,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp),
-                      )
-                      Text(
-                        "漫画模式",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                      )
-                    }
+                    Icon(
+                      Icons.AutoMirrored.Filled.MenuBook,
+                      contentDescription = null,
+                      tint = Color.White,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                      "漫画模式",
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.SemiBold,
+                      color = Color.White,
+                    )
                   }
                 }
               }
               items(images, key = { it.path }) { image ->
-                ListItem(
-                  headlineContent = { Text(image.name, Modifier.basicMarquee(), maxLines = 1) },
-                  leadingContent = {
-                    val server = connection
-                    if (server != null) {
-                      RemoteImage(
-                        connection = server,
-                        path = image.path,
-                        repository = repository,
-                        target = 320,
-                        modifier = Modifier.size(112.dp).clip(RoundedCornerShape(12.dp)),
-                        lastModified = image.lastModified,
-                        thumbnail = true,
-                      )
-                    } else {
-                      Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(112.dp))
-                    }
-                  },
-                  modifier = Modifier.clickable(role = Role.Button) { onImageClick(image) },
-                )
+                val imgShape = RoundedCornerShape(20.dp)
+                Box(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                    .kangGlass(imgShape, tier = KangGlassTier.Card)
+                    .clip(imgShape)
+                    .kangJellyClickable(targetScale = 0.978f) { onImageClick(image) },
+                ) {
+                  ListItem(
+                    headlineContent = { Text(image.name, Modifier.basicMarquee(), maxLines = 1) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = {
+                      val server = connection
+                      if (server != null) {
+                        RemoteImage(
+                          connection = server,
+                          path = image.path,
+                          repository = repository,
+                          target = 320,
+                          modifier = Modifier.size(96.dp).clip(RoundedCornerShape(14.dp)),
+                          lastModified = image.lastModified,
+                          thumbnail = true,
+                        )
+                      } else {
+                        Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(96.dp))
+                      }
+                    },
+                  )
+                }
               }
             }
           }

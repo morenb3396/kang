@@ -353,6 +353,36 @@ class NetworkRepository(
     }
   }
 
+  /**
+   * Fast single-read fetch of the first [maxBytes] of a remote file (e.g. 64 KiB EXIF thumbnail
+   * header on SMB) without downloading multi-megabyte photos over the network.
+   */
+  suspend fun readFileHead(connection: NetworkConnection, path: String, maxBytes: Int): Result<ByteArray> = runCatching {
+    val clientUsed = ensureConnected(connection, silent = true).getOrThrow()
+    val smb = when (clientUsed) {
+      is xyz.mpv.rex.ui.browser.networkstreaming.clients.SmbClient -> clientUsed
+      is xyz.mpv.rex.ui.browser.networkstreaming.clients.SmbNegotiatingClient ->
+        clientUsed.activeClient() as? xyz.mpv.rex.ui.browser.networkstreaming.clients.SmbClient
+      else -> null
+    }
+    if (smb != null) {
+      smb.readRange(path, 0L, maxBytes)
+    } else {
+      clientUsed.getFileStream(path).getOrThrow().use { stream ->
+        val out = java.io.ByteArrayOutputStream(minOf(maxBytes, 32 * 1024))
+        val buf = ByteArray(16 * 1024)
+        var remaining = maxBytes
+        while (remaining > 0) {
+          val n = stream.read(buf, 0, minOf(buf.size, remaining))
+          if (n <= 0) break
+          out.write(buf, 0, n)
+          remaining -= n
+        }
+        out.toByteArray()
+      }
+    }
+  }
+
   /** Writes (creates or overwrites) a small sync/config file on the remote share. */
   suspend fun writeFile(connection: NetworkConnection, path: String, bytes: ByteArray): Result<Unit> = runCatching {
     val clientUsed = ensureConnected(connection, silent = true).getOrThrow()

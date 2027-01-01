@@ -1,10 +1,12 @@
 package xyz.mpv.rex.ui.preferences
 
 import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.KangGlassTier
 import xyz.mpv.rex.ui.theme.LocalKangGlassMode
 import xyz.mpv.rex.ui.theme.kangGlass
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,10 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -42,23 +46,40 @@ fun PreferenceCard(
   val shape = groupedItemShape(position)
   val glass = LocalKangGlassMode.current != KangGlassMode.Off
   val base = color ?: MaterialTheme.colorScheme.surfaceContainerHigh
-  val background = if (glass) Modifier.kangGlass(shape, base) else Modifier.clip(shape)
-  Surface(
-    modifier = modifier
-      .fillMaxWidth()
-      .padding(horizontal = 16.dp)
-      .then(background),
-    shape = shape,
-    color = if (glass) Color.Transparent else base,
-    contentColor = MaterialTheme.colorScheme.onSurface,
-    tonalElevation = tonalElevation,
-    shadowElevation = 0.dp,
-  ) {
-    Column(
-      modifier = Modifier.padding(vertical = 4.dp),
-      verticalArrangement = Arrangement.spacedBy(0.dp),
+  if (glass) {
+    Box(
+      modifier = modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        .kangGlass(shape, base, tier = KangGlassTier.Card),
     ) {
-      content()
+      CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        Column(
+          modifier = Modifier.padding(vertical = 4.dp),
+          verticalArrangement = Arrangement.spacedBy(0.dp),
+        ) {
+          content()
+        }
+      }
+    }
+  } else {
+    Surface(
+      modifier = modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        .clip(shape),
+      shape = shape,
+      color = base,
+      contentColor = MaterialTheme.colorScheme.onSurface,
+      tonalElevation = tonalElevation,
+      shadowElevation = 0.dp,
+    ) {
+      Column(
+        modifier = Modifier.padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+      ) {
+        content()
+      }
     }
   }
 }
@@ -78,25 +99,38 @@ fun GroupedPreferenceCard(
   val shape = groupedItemShape(position)
   val glass = LocalKangGlassMode.current != KangGlassMode.Off
   val base = color ?: MaterialTheme.colorScheme.surfaceContainerHigh
-  val background = if (glass) Modifier.kangGlass(shape, base) else Modifier.clip(shape)
   val highlightModifier = if (highlightKey != null) {
     Modifier.preferenceHighlight(highlightKey, shape)
   } else {
     Modifier
   }
-  Surface(
-    modifier = modifier
-      .fillMaxWidth()
-      .padding(horizontal = 16.dp)
-      .then(highlightModifier)
-      .then(background),
-    shape = shape,
-    color = if (glass) Color.Transparent else base,
-    contentColor = MaterialTheme.colorScheme.onSurface,
-    tonalElevation = tonalElevation,
-    shadowElevation = 0.dp,
-  ) {
-    content()
+  if (glass) {
+    Box(
+      modifier = modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        .then(highlightModifier)
+        .kangGlass(shape, base, tier = KangGlassTier.Card),
+    ) {
+      CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        content()
+      }
+    }
+  } else {
+    Surface(
+      modifier = modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        .then(highlightModifier)
+        .clip(shape),
+      shape = shape,
+      color = base,
+      contentColor = MaterialTheme.colorScheme.onSurface,
+      tonalElevation = tonalElevation,
+      shadowElevation = 0.dp,
+    ) {
+      content()
+    }
   }
 }
 

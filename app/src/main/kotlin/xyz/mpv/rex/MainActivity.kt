@@ -53,6 +53,8 @@ import xyz.mpv.rex.utils.update.UpdateViewModel
 import xyz.mpv.rex.ui.browser.MainScreen
 import xyz.mpv.rex.ui.theme.DarkMode
 import xyz.mpv.rex.ui.theme.MpvexTheme
+import xyz.mpv.rex.ui.theme.recordKangBackdrop
+import xyz.mpv.rex.ui.theme.rememberKangBackdrop
 import xyz.mpv.rex.kang.recording.FlightClockOverlay
 import xyz.mpv.rex.kang.sync.KangSmbSyncHost
 import xyz.mpv.rex.kang.update.KangUpdateHost
@@ -110,6 +112,9 @@ class MainActivity : FragmentActivity() {
   private val networkRepository by inject<NetworkRepository>()
   private val miniPlayerStateManager by inject<MiniPlayerStateManager>()
   private val privacyPreferences by inject<PrivacyPreferences>()
+  private val privacyCurtain by lazy(LazyThreadSafetyMode.NONE) {
+    xyz.mpv.rex.kang.ui.KangPrivacyCurtain(this)
+  }
   private val privacyUnlocked = MutableStateFlow(false)
   private val privacyAuthHint = MutableStateFlow<String?>(null)
   private val privacyDeviceAuthUnavailable = MutableStateFlow(false)
@@ -146,6 +151,7 @@ class MainActivity : FragmentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    applyPrivacyWindowFlags(privacyPreferences.enabled.get())
     AppBackgroundListeners.register(appBackgroundListener)
     
     PermissionUtils.setMediaAccessLauncher(mediaAccessLauncher)
@@ -164,15 +170,11 @@ class MainActivity : FragmentActivity() {
       val authHint by privacyAuthHint.collectAsState()
       val deviceAuthUnavailable by privacyDeviceAuthUnavailable.collectAsState()
       LaunchedEffect(privacyEnabled) {
-        if (privacyEnabled) {
-          window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        } else {
-          window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
+        applyPrivacyWindowFlags(privacyEnabled)
       }
       enableEdgeToEdge(
         SystemBarStyle.auto(
-          lightScrim = Color.White.toArgb(),
+          lightScrim = Color.Transparent.toArgb(),
           darkScrim = Color.Transparent.toArgb(),
         ) { isDarkMode },
       )
@@ -183,77 +185,124 @@ class MainActivity : FragmentActivity() {
       }
 
       MpvexTheme {
-        Surface {
+        Surface(
+          color = Color.Transparent,
+          contentColor = MaterialTheme.colorScheme.onBackground,
+        ) {
           if (biometricLock && !unlocked) {
-            Box(
-              Modifier
-                .fillMaxSize()
-                .kangAmbientBackground()
-                .padding(24.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              Column(
-                modifier = Modifier
-                  .widthIn(max = 360.dp)
-                  .fillMaxWidth()
-                  .kangGlass(RoundedCornerShape(28.dp), emphasized = true)
-                  .padding(horizontal = 24.dp, vertical = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+            xyz.mpv.rex.ui.theme.KangAmbientBackdropContainer {
+              Box(
+                Modifier
+                  .fillMaxSize()
+                  .padding(24.dp),
+                contentAlignment = Alignment.Center,
               ) {
-                Box(
+                Column(
                   modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Icon(
-                    imageVector = Icons.Filled.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(26.dp),
-                  )
-                }
-                Text(
-                  text = "kang 已锁定",
-                  style = MaterialTheme.typography.titleLarge,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                  text = authHint ?: "请验证设备身份后继续访问",
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  textAlign = TextAlign.Center,
-                )
-                FilledTonalButton(
-                  onClick = { authenticatePrivacyLock(force = true) },
-                  shape = CircleShape,
-                  modifier = Modifier
+                    .widthIn(max = 360.dp)
                     .fillMaxWidth()
-                    .padding(top = 6.dp),
+                    .kangGlass(
+                      RoundedCornerShape(32.dp),
+                      emphasized = true,
+                      tier = xyz.mpv.rex.ui.theme.KangGlassTier.Chrome,
+                    )
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                  Text("点击验证解锁", fontWeight = FontWeight.SemiBold)
-                }
-                if (deviceAuthUnavailable) {
-                  TextButton(
-                    onClick = {
-                      privacyPreferences.biometricLock.set(false)
-                      privacyDeviceAuthUnavailable.value = false
-                      privacyAuthHint.value = null
-                      privacyUnlocked.value = true
-                    },
+                  Box(
+                    modifier = Modifier
+                      .size(56.dp)
+                      .clip(CircleShape)
+                      .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)),
+                    contentAlignment = Alignment.Center,
                   ) {
-                    Text("设备无锁屏密码，关闭锁定并进入")
+                    Icon(
+                      imageVector = Icons.Filled.Lock,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                      modifier = Modifier.size(26.dp),
+                    )
+                  }
+                  Text(
+                    text = "kang 已锁定",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text = authHint ?: "请验证设备身份后继续访问",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                  )
+                  xyz.mpv.rex.ui.theme.KangLiquidButton(
+                    onClick = { authenticatePrivacyLock(force = true) },
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(top = 6.dp),
+                    height = 48.dp,
+                  ) {
+                    Text("点击验证解锁", fontWeight = FontWeight.SemiBold, color = Color.White)
+                  }
+                  if (deviceAuthUnavailable) {
+                    TextButton(
+                      onClick = {
+                        privacyPreferences.biometricLock.set(false)
+                        privacyDeviceAuthUnavailable.value = false
+                        privacyAuthHint.value = null
+                        privacyUnlocked.value = true
+                      },
+                    ) {
+                      Text("设备无锁屏密码，关闭锁定并进入")
+                    }
                   }
                 }
               }
             }
           } else {
+            val isShortsTabActive by MainScreen.isShortsTabActive.collectAsState()
+            val rootAmbientBackdrop = rememberKangBackdrop()
+            val rootOverlayBackdrop = rememberKangBackdrop()
             Box(Modifier.fillMaxSize()) {
-              Navigator()
-              FlightClockOverlay()
+              Box(
+                Modifier
+                  .fillMaxSize()
+                  .then(
+                    if (!isShortsTabActive) {
+                      Modifier.recordKangBackdrop(rootOverlayBackdrop)
+                    } else {
+                      Modifier
+                    },
+                  ),
+              ) {
+                // Global root luminous iOS 26 aurora backdrop so EVERY route in Navigator()
+                // (SMB browser, Flight records, Search, Settings & all sub-screens) gets live
+                // Kyant0 AGSL optical refraction automatically.
+                Box(
+                  Modifier
+                    .fillMaxSize()
+                    .recordKangBackdrop(rootAmbientBackdrop)
+                    .then(
+                      if (isShortsTabActive) Modifier.background(Color.Black)
+                      else Modifier.kangAmbientBackground(),
+                    ),
+                )
+                CompositionLocalProvider(
+                  xyz.mpv.rex.ui.theme.LocalKangLayerBackdrop provides rootAmbientBackdrop.layer.takeUnless { isShortsTabActive },
+                  xyz.mpv.rex.ui.theme.LocalKangChromeBackdrop provides rootAmbientBackdrop.layer.takeUnless { isShortsTabActive },
+                ) {
+                  Navigator()
+                }
+              }
+              CompositionLocalProvider(
+                xyz.mpv.rex.ui.theme.LocalKangLayerBackdrop provides rootOverlayBackdrop.layer.takeUnless { isShortsTabActive },
+                xyz.mpv.rex.ui.theme.LocalKangChromeBackdrop provides rootOverlayBackdrop.layer.takeUnless { isShortsTabActive },
+              ) {
+                FlightClockOverlay(showIdleTakeoff = isShortsTabActive)
+              }
+              xyz.mpv.rex.kang.recording.FlightLiveUpdateHost()
               KangUpdateHost()
               KangSmbSyncHost()
             }
@@ -278,13 +327,49 @@ class MainActivity : FragmentActivity() {
     }
   }
 
+  private fun applyPrivacyWindowFlags(enabled: Boolean) {
+    privacyCurtain.prepareWindowForRecentsPrivacy()
+    if (!enabled) {
+      privacyCurtain.hide()
+    }
+  }
+
   override fun onResume() {
     super.onResume()
+    privacyCurtain.hide()
     schedulePrivacyAuthIfNeeded()
+  }
+
+  override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+    super.onTopResumedActivityChanged(isTopResumedActivity)
+    if (isTopResumedActivity) {
+      privacyCurtain.hide()
+    } else if (privacyPreferences.enabled.get() && !isAuthenticating) {
+      privacyCurtain.show()
+    }
+  }
+
+  override fun onUserLeaveHint() {
+    super.onUserLeaveHint()
+    if (privacyPreferences.enabled.get() && !isAuthenticating) {
+      privacyCurtain.show()
+    }
+  }
+
+  override fun onPause() {
+    if (privacyPreferences.enabled.get() && !isAuthenticating) {
+      privacyCurtain.show()
+    }
+    super.onPause()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
+    privacyCurtain.onWindowFocusChanged(
+      hasFocus = hasFocus,
+      privacyEnabled = privacyPreferences.enabled.get(),
+      suppress = isAuthenticating,
+    )
     if (hasFocus) {
       schedulePrivacyAuthIfNeeded()
     }

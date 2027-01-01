@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import xyz.mpv.rex.R
+import xyz.mpv.rex.ui.theme.KangLiquidDialog
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,18 +40,20 @@ fun DeleteConfirmationDialog(
 
   val itemText = pluralStringResource(itemTypePluralRes, itemCount)
 
-  AlertDialog(
+  KangLiquidDialog(
     onDismissRequest = onDismiss,
-    title = {
-      Text(
-        text = stringResource(R.string.delete_files_title, itemCount, itemText),
-        style = MaterialTheme.typography.headlineMedium,
-        fontWeight = FontWeight.Bold,
-      )
+    title = stringResource(R.string.delete_files_title, itemCount, itemText),
+    confirmLabel = stringResource(R.string.delete),
+    confirmDestructive = true,
+    onConfirm = {
+      onConfirm()
+      onDismiss()
     },
-    text = {
+    dismissLabel = stringResource(R.string.generic_cancel),
+    onDismissAction = onDismiss,
+  ) {
       Column(
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
         Card(
           colors =
@@ -113,36 +116,5 @@ fun DeleteConfirmationDialog(
           }
         }
       }
-    },
-    confirmButton = {
-      Button(
-        onClick = {
-          onConfirm()
-          onDismiss()
-        },
-        colors =
-          ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.error,
-            contentColor = MaterialTheme.colorScheme.onError,
-          ),
-        shape = MaterialTheme.shapes.extraLarge,
-      ) {
-        Text(
-          text = stringResource(R.string.delete),
-          fontWeight = FontWeight.Bold,
-        )
-      }
-    },
-    dismissButton = {
-      TextButton(
-        onClick = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-      ) {
-        Text(stringResource(R.string.generic_cancel), fontWeight = FontWeight.Medium)
-      }
-    },
-    containerColor = MaterialTheme.colorScheme.surface,
-    tonalElevation = 6.dp,
-    shape = MaterialTheme.shapes.extraLarge,
-  )
+  }
 }

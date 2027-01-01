@@ -95,8 +95,11 @@ internal fun SettingsSearchContent(kangOnly: Boolean) {
         }
 
         Scaffold(
+          containerColor = androidx.compose.ui.graphics.Color.Transparent,
+          contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
             topBar = {
                 TopAppBar(
+                  colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent, scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent),
                     title = {
                         Text(
                             text = stringResource(R.string.settings_search_title),

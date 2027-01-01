@@ -65,8 +65,16 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import xyz.mpv.rex.ui.theme.KangGlassMode
+import xyz.mpv.rex.ui.theme.KangGlassTier
+import xyz.mpv.rex.ui.theme.LocalKangChromeBackdrop
 import xyz.mpv.rex.ui.theme.LocalKangGlassMode
+import xyz.mpv.rex.ui.theme.LocalKangLayerBackdrop
 import xyz.mpv.rex.ui.theme.kangGlass
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 
 private val sheetAnimationSpec = tween<Float>(360, easing = CubicBezierEasing(0.22f, 0.82f, 0.28f, 1f))
 
@@ -88,7 +96,7 @@ fun PlayerSheet(
   val glass = glassMode != KangGlassMode.Off
   val sheetShape = MaterialTheme.shapes.extraLargeIncreased.copy(bottomEnd = ZeroCornerSize, bottomStart = ZeroCornerSize)
   val sheetColor = surfaceColor ?: MaterialTheme.colorScheme.surfaceContainerLow
-  val sheetBackdrop = if (glass) Modifier.kangGlass(sheetShape, sheetColor, emphasized = true) else Modifier
+  val sheetBackdropLayer = rememberLayerBackdrop()
   val latestOnDismissRequest by rememberUpdatedState(onDismissRequest)
   val maxWidth = customMaxWidth ?:
   if (LocalConfiguration.current.orientation == ORIENTATION_LANDSCAPE) {
@@ -149,7 +157,7 @@ fun PlayerSheet(
         },
     contentAlignment = Alignment.BottomCenter,
   ) {
-    Surface(
+    Box(
       modifier =
         Modifier
           .sizeIn(maxWidth = maxWidth, maxHeight = maxHeight)
@@ -176,33 +184,69 @@ fun PlayerSheet(
           ).windowInsetsPadding(
             WindowInsets.systemBars
               .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-          ).imePadding().then(sheetBackdrop),
-      shape = sheetShape,
-      color = if (glass) Color.Transparent else sheetColor,
-      contentColor = MaterialTheme.colorScheme.onSurface,
-      tonalElevation = tonalElevation,
-      content = {
-        BackHandler(
-          enabled = anchoredDraggableState.targetValue == 0,
-          onBack = internalOnDismissRequest,
+          ).imePadding(),
+    ) {
+      if (glass) {
+        Box(
+          Modifier
+            .matchParentSize()
+            .clip(sheetShape)
+            .layerBackdrop(sheetBackdropLayer)
+            .background(
+              Brush.verticalGradient(
+                colors = listOf(Color(0xFF16223D), Color(0xFF0A0E18)),
+              ),
+            ),
         )
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 12.dp)
-                    .size(width = 36.dp, height = 4.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                        shape = xyz.mpv.rex.ui.theme.pillShape
-                    )
+      }
+      CompositionLocalProvider(
+        LocalKangLayerBackdrop provides sheetBackdropLayer.takeIf { glass },
+        LocalKangChromeBackdrop provides sheetBackdropLayer.takeIf { glass },
+      ) {
+        Surface(
+          modifier = Modifier
+            .fillMaxWidth()
+            .then(
+              if (glass) {
+                Modifier.kangGlass(
+                  shape = sheetShape,
+                  base = sheetColor,
+                  emphasized = true,
+                  darkSurface = true,
+                  tier = KangGlassTier.Chrome,
+                )
+              } else {
+                Modifier
+              },
+            ),
+          shape = sheetShape,
+          color = if (glass) Color.Transparent else sheetColor,
+          contentColor = MaterialTheme.colorScheme.onSurface,
+          tonalElevation = if (glass) 0.dp else tonalElevation,
+          content = {
+            BackHandler(
+              enabled = anchoredDraggableState.targetValue == 0,
+              onBack = internalOnDismissRequest,
             )
-            content()
-        }
-      },
-    )
+            Column(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+              Box(
+                modifier = Modifier
+                  .padding(vertical = 12.dp)
+                  .size(width = 40.dp, height = 4.5.dp)
+                  .background(
+                    color = Color.White.copy(alpha = 0.34f),
+                    shape = xyz.mpv.rex.ui.theme.pillShape,
+                  ),
+              )
+              content()
+            }
+          },
+        )
+      }
+    }
 
     LaunchedEffect(glassMode) {
       backgroundAlpha = if (glassMode == KangGlassMode.Clear) 0.34f else 0.5f

@@ -75,4 +75,50 @@ class FlightSessionTest {
     assertEquals(3_000L, session.elapsed(5_000))
     assertTrue(session.videoRows().isEmpty())
   }
+
+  @Test
+  fun flightsShorterThanThirtySecondsAreNotRecorded() {
+    assertFalse(FlightRecording.shouldPersistDuration(0L))
+    assertFalse(FlightRecording.shouldPersistDuration(15_000L))
+    assertFalse(FlightRecording.shouldPersistDuration(29_999L))
+    assertTrue(FlightRecording.shouldPersistDuration(30_000L))
+    assertTrue(FlightRecording.shouldPersistDuration(120_000L))
+  }
+
+  @Test
+  fun preFlightTrackerTriggersAt45SecondsEnforcesDailyLimitAndBackfillsSession() {
+    val tracker = PreFlightVideoTracker(thresholdMs = 45_000L, maxPerDay = 2)
+    val videoA = WatchedVideo("kang-smb://1/vA.mp4", "vA.mp4")
+    val videoB = WatchedVideo("kang-smb://1/vB.mp4", "vB.mp4")
+
+    // Simulate 25s of videoA + pause + 20s of videoB (cumulative 45s) in 1s ticks
+    var t = 1_000L
+    repeat(25) { i ->
+      tracker.update(videoA, t, i * 1_000L)
+      t += 1_000L
+    }
+    tracker.update(null, t) // flushes final 1s interval -> exact 25_000L
+    assertEquals(25_000L, tracker.accumulatedMs)
+    assertFalse(tracker.canTriggerToday(shownTodayCount = 0))
+
+    t += 5_000L
+    repeat(21) { i ->
+      tracker.update(videoB, t, i * 1_000L)
+      t += 1_000L
+    }
+    assertEquals(45_000L, tracker.accumulatedMs)
+    assertTrue(tracker.canTriggerToday(shownTodayCount = 0))
+    assertTrue(tracker.canTriggerToday(shownTodayCount = 1))
+    assertFalse(tracker.canTriggerToday(shownTodayCount = 2))
+
+    // Backfill snapshot carries accumulated duration and both watched videos into FlightSession
+    val (backfillMs, seeded) = tracker.snapshotBackfill(t)
+    val session = FlightSession("rec-1", startedAt = 100_000L - backfillMs, elapsedStart = t - backfillMs, seededVisits = seeded)
+    assertEquals(backfillMs, session.elapsed(t))
+    assertEquals(listOf("kang-smb://1/vA.mp4", "kang-smb://1/vB.mp4"), session.videoRows().map { it.mediaUri })
+
+    // Daily quota parser resets on a new calendar date
+    assertEquals(2, FlightRecording.parseDailyQuota("2027-01-01:2", "2027-01-01"))
+    assertEquals(0, FlightRecording.parseDailyQuota("2027-01-01:2", "2027-01-02"))
+  }
 }

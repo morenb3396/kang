@@ -450,6 +450,8 @@ object FolderListScreen : Screen {
     )
 
     Scaffold(
+      containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
       topBar = {
         BrowserTopBar(
           title = stringResource(xyz.mpv.rex.R.string.app_name),
