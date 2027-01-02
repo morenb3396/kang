@@ -1,0 +1,267 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="520" viewBox="0 0 1280 520" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1280" y2="520" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#070A12"/>
+      <stop offset="52%" stop-color="#0B1120"/>
+      <stop offset="100%" stop-color="#090D18"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(260 110) rotate(32) scale(520 340)">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#3B82F6" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#070A12" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowGold" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(970 390) rotate(-18) scale(460 280)">
+      <stop offset="0%" stop-color="#FFB300" stop-opacity="0.16"/>
+      <stop offset="55%" stop-color="#818CF8" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#070A12" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="iconBg" x1="0" y1="0" x2="96" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6F8FC"/>
+      <stop offset="100%" stop-color="#D4DDE9"/>
+    </linearGradient>
+    <linearGradient id="glassCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="glassRim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.38"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="phoneFrame" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="50%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="videoCanvas" x1="0" y1="0" x2="430" y2="255" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="45%" stop-color="#1E3A5F"/>
+      <stop offset="100%" stop-color="#0C1426"/>
+    </linearGradient>
+    <radialGradient id="aurora1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(150 95) rotate(12) scale(210 95)">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.52"/>
+      <stop offset="60%" stop-color="#6366F1" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="aurora2" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(325 140) rotate(-14) scale(170 75)">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.36"/>
+      <stop offset="65%" stop-color="#EC4899" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="titleGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
+    </linearGradient>
+    <filter id="shadowSoft" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+    <filter id="glowGoldSmall" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="canvasClip">
+      <rect width="1280" height="520" rx="28"/>
+    </clipPath>
+    <clipPath id="phoneScreenClip">
+      <rect x="748" y="64" width="464" height="392" rx="28"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#canvasClip)">
+    <!-- Base Obsidian Backdrop -->
+    <rect width="1280" height="520" fill="url(#bg)"/>
+    <rect width="1280" height="520" fill="url(#glowBlue)"/>
+    <rect width="1280" height="520" fill="url(#glowGold)"/>
+
+    <!-- Subtle architectural grid lines -->
+    <g stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1">
+      <line x1="0" y1="130" x2="1280" y2="130"/>
+      <line x1="0" y1="260" x2="1280" y2="260"/>
+      <line x1="0" y1="390" x2="1280" y2="390"/>
+      <line x1="320" y1="0" x2="320" y2="520"/>
+      <line x1="640" y1="0" x2="640" y2="520"/>
+      <line x1="960" y1="0" x2="960" y2="520"/>
+    </g>
+
+    <!-- Outer glass rim -->
+    <rect x="0.75" y="0.75" width="1278.5" height="518.5" rx="27.25" stroke="url(#glassRim)" stroke-opacity="0.45" stroke-width="1.5"/>
+
+    <!-- LEFT SECTION: Brand Identity -->
+    <g transform="translate(76, 86)">
+      <!-- Frosted Silver App Icon -->
+      <g filter="url(#shadowSoft)">
+        <rect x="0" y="0" width="92" height="92" rx="22" fill="url(#iconBg)"/>
+        <rect x="1" y="1" width="90" height="90" rx="21" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1.5"/>
+        <!-- K vertical bar -->
+        <rect x="26" y="23" width="12" height="46" rx="2.5" fill="#141C2B"/>
+        <!-- K steel chevron -->
+        <path d="M56 23H67L52 46L67 69H56L41 46L56 23Z" fill="#415B7C"/>
+        <!-- Play arrow -->
+        <path d="M60.5 39.2L71.2 45.3C71.9 45.7 71.9 46.7 71.2 47.1L60.5 53.2C59.8 53.6 59 53.1 59 52.3V40.1C59 39.3 59.8 38.8 60.5 39.2Z" fill="#182235"/>
+      </g>
+
+      <!-- Release Tag Pill -->
+      <g transform="translate(114, 12)">
+        <rect width="126" height="28" rx="14" fill="#38BDF8" fill-opacity="0.14" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1"/>
+        <circle cx="16" cy="14" r="4" fill="#38BDF8"/>
+        <text x="28" y="18.5" fill="#E0F2FE" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600">Release v2.8.1</text>
+      </g>
+
+      <!-- Display Title -->
+      <text x="114" y="84" fill="url(#titleGrad)" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="54" font-weight="700" letter-spacing="-1.2">Kang</text>
+
+      <!-- Headline & Tagline -->
+      <text x="0" y="146" fill="#F1F5F9" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="25" font-weight="600">
+        极简私密 · 局域网 SMB 液态玻璃影音播放器
+      </text>
+      <text x="0" y="182" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="400">
+        基于 libmpv 打造 · Apple iOS 26 液态玻璃 · 192MB 纯内存无缝 A-B 循环
+      </text>
+      <text x="0" y="208" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="400">
+        慢网速 128KB 纯内存封面引擎 · ColorOS 16 流体云 · 跨设备零密码同步
+      </text>
+
+      <!-- Glass Feature Pills -->
+      <g transform="translate(0, 246)">
+        <rect x="0" y="0" width="132" height="36" rx="18" fill="url(#glassCard)" stroke="url(#glassRim)" stroke-width="1"/>
+        <text x="66" y="23" text-anchor="middle" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif" font-size="13.5" font-weight="500">Android 8 – 16</text>
+
+        <rect x="144" y="0" width="144" height="36" rx="18" fill="url(#glassCard)" stroke="url(#glassRim)" stroke-width="1"/>
+        <text x="216" y="23" text-anchor="middle" fill="#FDE68A" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif" font-size="13.5" font-weight="500">纯内存零写盘</text>
+
+        <rect x="300" y="0" width="152" height="36" rx="18" fill="url(#glassCard)" stroke="url(#glassRim)" stroke-width="1"/>
+        <text x="376" y="23" text-anchor="middle" fill="#BAE6FD" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif" font-size="13.5" font-weight="500">硬件防后台截屏</text>
+
+        <rect x="464" y="0" width="128" height="36" rx="18" fill="url(#glassCard)" stroke="url(#glassRim)" stroke-width="1"/>
+        <text x="528" y="23" text-anchor="middle" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif" font-size="13.5" font-weight="500">零存储权限</text>
+      </g>
+
+      <!-- Bottom Quick Stats Strip -->
+      <g transform="translate(0, 314)">
+        <rect x="0" y="0" width="592" height="62" rx="18" fill="#FFFFFF" fill-opacity="0.04" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1"/>
+        <text x="30" y="27" fill="#38BDF8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="17" font-weight="700">160 / 192 MB</text>
+        <text x="30" y="47" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">纯 RAM 播放与 A-B 锁缓存</text>
+
+        <line x1="204" y1="14" x2="204" y2="48" stroke="#FFFFFF" stroke-opacity="0.10"/>
+        <text x="228" y="27" fill="#FFB300" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="17" font-weight="700">12 高光 + A⇄B</text>
+        <text x="228" y="47" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">单手拇指区与进度条金点</text>
+
+        <line x1="406" y1="14" x2="406" y2="48" stroke="#FFFFFF" stroke-opacity="0.10"/>
+        <text x="430" y="27" fill="#34D399" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="17" font-weight="700">0ms 急停</text>
+        <text x="430" y="47" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12">音量上下同按防误触老板键</text>
+      </g>
+    </g>
+
+    <!-- RIGHT SECTION: Frameless Liquid Glass Player Showcase Card -->
+    <g filter="url(#shadowSoft)">
+      <!-- Titanium Bezel -->
+      <rect x="738" y="54" width="484" height="412" rx="34" fill="url(#phoneFrame)" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5"/>
+      <g clip-path="url(#phoneScreenClip)">
+        <!-- Screen background -->
+        <rect x="748" y="64" width="464" height="392" fill="url(#videoCanvas)"/>
+        <!-- Abstract Serene Aurora Cinema Frame (100% SFW) -->
+        <g transform="translate(748, 64)">
+          <rect width="464" height="392" fill="url(#aurora1)"/>
+          <rect width="464" height="392" fill="url(#aurora2)"/>
+          <!-- Soft curved horizon waves -->
+          <path d="M0 248 C95 198, 190 278, 300 220 C375 182, 425 215, 464 196 L464 392 L0 392 Z" fill="#0B132B" fill-opacity="0.62"/>
+          <path d="M0 290 C120 255, 220 315, 345 270 C405 248, 438 262, 464 252 L464 392 L0 392 Z" fill="#060913" fill-opacity="0.82"/>
+          <!-- Subtle glass light refraction curve -->
+          <path d="M-20 140 C110 80, 260 175, 484 105" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="2" fill="none"/>
+          <path d="M-20 156 C125 98, 265 192, 484 126" stroke="#FFB300" stroke-opacity="0.24" stroke-width="1.5" fill="none"/>
+        </g>
+
+        <!-- Minimal Top Glass Header -->
+        <g transform="translate(768, 84)">
+          <rect width="268" height="38" rx="19" fill="#0B0F1A" fill-opacity="0.58" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1"/>
+          <path d="M22 19L16 19M16 19L20 15M16 19L20 23" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <text x="36" y="23.5" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="13" font-weight="500">Aurora_4K_HDR.mkv · 1/12</text>
+
+          <!-- SMB Speed Pill -->
+          <rect x="330" y="0" width="94" height="38" rx="19" fill="#0B0F1A" fill-opacity="0.58" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1"/>
+          <circle cx="348" cy="19" r="3.5" fill="#34D399"/>
+          <text x="358" y="23.5" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="12" font-weight="600">24.8 MB/s</text>
+        </g>
+
+        <!-- Floating ColorOS 16 Fluid Cloud Pill -->
+        <g transform="translate(994, 140)">
+          <rect width="198" height="44" rx="22" fill="#0A0E18" fill-opacity="0.78" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1"/>
+          <circle cx="22" cy="22" r="5" fill="#38BDF8"/>
+          <text x="36" y="20" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600">飞行中 · 14:28</text>
+          <text x="36" y="34" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="10">Fluid Cloud 流体云</text>
+        </g>
+
+        <!-- Center Glass Play/Zoom Indicator -->
+        <g transform="translate(950, 214)">
+          <circle cx="30" cy="30" r="30" fill="#0B1120" fill-opacity="0.52" stroke="#FFFFFF" stroke-opacity="0.30" stroke-width="1.2"/>
+          <path d="M25 20L40 30L25 40V20Z" fill="#FFFFFF"/>
+        </g>
+
+        <!-- Bottom Seekbar with Golden Highlights & A-B Loop Band -->
+        <g transform="translate(768, 336)">
+          <!-- Time Labels -->
+          <text x="0" y="0" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="11.5" font-weight="600">12:48</text>
+          <text x="424" y="0" text-anchor="end" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="11.5">42:15</text>
+
+          <!-- Track Background -->
+          <rect x="0" y="14" width="424" height="6" rx="3" fill="#FFFFFF" fill-opacity="0.22"/>
+          <!-- RAM Buffered Ahead -->
+          <rect x="0" y="14" width="334" height="6" rx="3" fill="#38BDF8" fill-opacity="0.32"/>
+          <!-- Played Track -->
+          <rect x="0" y="14" width="218" height="6" rx="3" fill="#38BDF8"/>
+
+          <!-- Luminous A-B Loop Band -->
+          <rect x="148" y="9" width="112" height="16" rx="4" fill="#FFB300" fill-opacity="0.28"/>
+          <line x1="148" y1="7" x2="148" y2="27" stroke="#FFB300" stroke-width="2.5" stroke-linecap="round"/>
+          <line x1="260" y1="7" x2="260" y2="27" stroke="#FFB300" stroke-width="2.5" stroke-linecap="round"/>
+
+          <!-- Golden Highlight Bookmark Ticks -->
+          <g filter="url(#glowGoldSmall)">
+            <circle cx="84" cy="17" r="4.5" fill="#FFB300"/>
+            <circle cx="84" cy="17" r="1.8" fill="#FFFFFF"/>
+            <circle cx="196" cy="17" r="4.5" fill="#FFB300"/>
+            <circle cx="196" cy="17" r="1.8" fill="#FFFFFF"/>
+            <circle cx="318" cy="17" r="4.5" fill="#FFB300"/>
+            <circle cx="318" cy="17" r="1.8" fill="#FFFFFF"/>
+          </g>
+
+          <!-- Thumb -->
+          <circle cx="218" cy="17" r="7.5" fill="#FFFFFF"/>
+        </g>
+
+        <!-- One-Handed Bottom Liquid Glass Thumb Dock -->
+        <g transform="translate(768, 384)">
+          <rect width="424" height="52" rx="26" fill="#0A0F1C" fill-opacity="0.72" stroke="url(#glassRim)" stroke-width="1.2"/>
+          <!-- Prev / Next -->
+          <text x="34" y="31" text-anchor="middle" fill="#CBD5E1" font-family="sans-serif" font-size="14">⏮</text>
+          <text x="72" y="31" text-anchor="middle" fill="#CBD5E1" font-family="sans-serif" font-size="14">⏭</text>
+
+          <!-- Multi-Highlight Active Chip -->
+          <rect x="102" y="10" width="76" height="32" rx="16" fill="#FFB300" fill-opacity="0.18" stroke="#FFB300" stroke-opacity="0.55" stroke-width="1"/>
+          <text x="140" y="30" text-anchor="middle" fill="#FDE68A" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="12" font-weight="700">★ 3 高光</text>
+
+          <!-- A-B Loop Active Chip -->
+          <rect x="188" y="10" width="68" height="32" rx="16" fill="#38BDF8" fill-opacity="0.20" stroke="#38BDF8" stroke-opacity="0.60" stroke-width="1"/>
+          <text x="222" y="30" text-anchor="middle" fill="#E0F2FE" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="700">A⇄B</text>
+
+          <!-- Favorite Heart -->
+          <circle cx="282" cy="26" r="16" fill="#FF4D6D" fill-opacity="0.16"/>
+          <text x="282" y="31" text-anchor="middle" fill="#FF4D6D" font-family="sans-serif" font-size="14">♥</text>
+
+          <!-- Speed -->
+          <rect x="310" y="10" width="54" height="32" rx="16" fill="#FFFFFF" fill-opacity="0.09"/>
+          <text x="337" y="30" text-anchor="middle" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="600">1.5x</text>
+
+          <!-- More Control Center -->
+          <circle cx="392" cy="26" r="16" fill="#FFFFFF" fill-opacity="0.09"/>
+          <circle cx="392" cy="20" r="1.7" fill="#F8FAFC"/>
+          <circle cx="392" cy="26" r="1.7" fill="#F8FAFC"/>
+          <circle cx="392" cy="32" r="1.7" fill="#F8FAFC"/>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

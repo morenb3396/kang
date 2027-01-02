@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="440" viewBox="0 0 1280 440" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1280" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#070A12"/>
+      <stop offset="50%" stop-color="#0C1324"/>
+      <stop offset="100%" stop-color="#080C18"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(220 120) rotate(25) scale(360 220)">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowAmber" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(804 190) rotate(-10) scale(340 220)">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowViolet" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1110 210) rotate(15) scale(280 200)">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glassCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    </linearGradient>
+    <linearGradient id="glassStroke" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="amberCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="amberStroke" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FCD34D" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.20"/>
+    </linearGradient>
+    <linearGradient id="syncBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.12"/>
+      <stop offset="60%" stop-color="#38BDF8" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#F43F5E" stop-opacity="0.10"/>
+    </linearGradient>
+    <linearGradient id="arrowGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#E0F2FE" stop-opacity="0.95"/>
+    </linearGradient>
+    <marker id="arrowHead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1.5 L8.5 5 L1 8.5" fill="none" stroke="#E0F2FE" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Rounded Canvas -->
+  <rect x="1" y="1" width="1278" height="438" rx="28" fill="url(#bg)" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5"/>
+  <rect x="1" y="1" width="1278" height="438" rx="28" fill="url(#glowBlue)"/>
+  <rect x="1" y="1" width="1278" height="438" rx="28" fill="url(#glowAmber)"/>
+  <rect x="1" y="1" width="1278" height="438" rx="28" fill="url(#glowViolet)"/>
+
+  <!-- Top Header -->
+  <circle cx="56" cy="48" r="5" fill="#38BDF8"/>
+  <text x="72" y="53" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700" letter-spacing="0.4">纯内存缓存与慢网调度架构 · Pure-RAM Engine</text>
+
+  <!-- Top Right Status Pills -->
+  <rect x="780" y="32" width="138" height="30" rx="15" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.18"/>
+  <text x="849" y="51" text-anchor="middle" fill="#BAE6FD" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif" font-size="12" font-weight="600">libmpv · SMB2/3</text>
+
+  <rect x="930" y="32" width="142" height="30" rx="15" fill="#F59E0B" fill-opacity="0.14" stroke="#FCD34D" stroke-opacity="0.38"/>
+  <text x="1001" y="51" text-anchor="middle" fill="#FDE68A" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif" font-size="12" font-weight="600">0 B Disk Cache</text>
+
+  <rect x="1084" y="32" width="152" height="30" rx="15" fill="#10B981" fill-opacity="0.14" stroke="#6EE7B7" stroke-opacity="0.35"/>
+  <text x="1160" y="51" text-anchor="middle" fill="#A7F3D0" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif" font-size="12" font-weight="600">零存储权限 · 0 Perms</text>
+
+  <!-- Node 1: SMB / NAS -->
+  <rect x="44" y="90" width="244" height="206" rx="22" fill="url(#glassCard)" stroke="url(#glassStroke)" stroke-width="1.2"/>
+  <rect x="62" y="108" width="40" height="40" rx="12" fill="#38BDF8" fill-opacity="0.18" stroke="#7DD3FC" stroke-opacity="0.4"/>
+  <!-- Server icon -->
+  <rect x="72" y="118" width="20" height="7" rx="2" stroke="#BAE6FD" stroke-width="1.6"/>
+  <rect x="72" y="129" width="20" height="7" rx="2" stroke="#BAE6FD" stroke-width="1.6"/>
+  <circle cx="88" cy="121.5" r="1.2" fill="#38BDF8"/>
+  <circle cx="88" cy="132.5" r="1.2" fill="#38BDF8"/>
+
+  <text x="114" y="126" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700">SMB / NAS 媒体库</text>
+  <text x="114" y="145" fill="#7DD3FC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif" font-size="11.5" font-weight="500">SMBJ 共享会话 · 自动直连</text>
+  <line x1="62" y1="164" x2="270" y2="164" stroke="#FFFFFF" stroke-opacity="0.10"/>
+
+  <text x="62" y="191" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">• 复用持久连接与文件体积查询</text>
+  <text x="62" y="219" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">• 60 秒内存目录索引防重复扫描</text>
+  <text x="62" y="247" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">• 优先直读同名封面图（秒出）</text>
+  <text x="62" y="275" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5">支持自动重连与多共享目录管理</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="292" y1="193" x2="330" y2="193" stroke="url(#arrowGrad)" stroke-width="2.2" marker-end="url(#arrowHead)"/>
+
+  <!-- Node 2: Adaptive Dual-Track Proxy -->
+  <rect x="336" y="90" width="274" height="206" rx="22" fill="url(#glassCard)" stroke="url(#glassStroke)" stroke-width="1.2"/>
+  <rect x="354" y="108" width="40" height="40" rx="12" fill="#2DD4BF" fill-opacity="0.18" stroke="#5EEAD4" stroke-opacity="0.4"/>
+  <!-- Split Track icon -->
+  <path d="M364 128 H372 L378 121 H384 M372 128 L378 135 H384" stroke="#99F6E4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="364" cy="128" r="2" fill="#2DD4BF"/>
+
+  <text x="406" y="126" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700">自适应双轨代理层</text>
+  <text x="406" y="145" fill="#5EEAD4" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif" font-size="11.5" font-weight="500">按负载分流 · 慢网自适应防阻塞</text>
+  <line x1="354" y1="164" x2="592" y2="164" stroke="#FFFFFF" stroke-opacity="0.10"/>
+
+  <text x="354" y="191" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">• 视频流通道：1 MiB 连续预读块</text>
+  <text x="354" y="219" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">• 缩略图通道：128 KiB 轻量微块</text>
+  <text x="354" y="247" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">• 耗时 &gt;1.2s 自动降级为单线程串行</text>
+  <text x="354" y="275" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5">小文件探测流量骤降 16 倍，慢网更稳</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="614" y1="193" x2="652" y2="193" stroke="url(#arrowGrad)" stroke-width="2.2" marker-end="url(#arrowHead)"/>
+
+  <!-- Node 3: Pure-RAM Zero-Disk Core (Highlighted) -->
+  <rect x="658" y="90" width="292" height="206" rx="22" fill="url(#amberCard)" stroke="url(#amberStroke)" stroke-width="1.35"/>
+  <rect x="676" y="108" width="40" height="40" rx="12" fill="#F59E0B" fill-opacity="0.22" stroke="#FCD34D" stroke-opacity="0.5"/>
+  <!-- Bolt / RAM icon -->
+  <path d="M698 117 L689 129 H696 L694 139 L703 127 H696 Z" fill="#FDE68A"/>
+
+  <text x="728" y="126" fill="#FEF3C7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700">纯内存零写盘核心</text>
+  <text x="728" y="145" fill="#FCD34D" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif" font-size="11.5" font-weight="600">libmpv · cache-on-disk=no</text>
+  <line x1="676" y1="164" x2="932" y2="164" stroke="#FCD34D" stroke-opacity="0.22"/>
+
+  <text x="676" y="191" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">• 常驻 160 MiB 前向 + 96 MiB 回看</text>
+  <text x="676" y="219" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">• A-B 循环扩容至 192 MiB 零重缓冲</text>
+  <text x="676" y="247" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">• 封面全驻留内存，不写闪存不占空间</text>
+  <text x="676" y="275" fill="#FDE68A" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5">内嵌封面 + 首关键帧直出，彻底告别黑图</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="954" y1="193" x2="992" y2="193" stroke="url(#arrowGrad)" stroke-width="2.2" marker-end="url(#arrowHead)"/>
+
+  <!-- Node 4: Liquid Glass Terminal -->
+  <rect x="998" y="90" width="238" height="206" rx="22" fill="url(#glassCard)" stroke="url(#glassStroke)" stroke-width="1.2"/>
+  <rect x="1016" y="108" width="40" height="40" rx="12" fill="#818CF8" fill-opacity="0.20" stroke="#A5B4FC" stroke-opacity="0.45"/>
+  <!-- Sparkles / Glass icon -->
+  <path d="M1036 118 L1038.5 125.5 L1046 128 L1038.5 130.5 L1036 138 L1033.5 130.5 L1026 128 L1033.5 125.5 Z" fill="#C7D2FE"/>
+
+  <text x="1068" y="126" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700">液态玻璃交互端</text>
+  <text x="1068" y="145" fill="#A5B4FC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif" font-size="11.5" font-weight="500">Compose · Kyant0 Backdrop</text>
+  <line x1="1016" y1="164" x2="1218" y2="164" stroke="#FFFFFF" stroke-opacity="0.10"/>
+
+  <text x="1016" y="191" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">• 单手播放器 / Shorts / 随心划</text>
+  <text x="1016" y="219" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">• 硬件级黑屏 + 音量双键老板键</text>
+  <text x="1016" y="247" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">• ColorOS 16 流体云实时状态</text>
+  <text x="1016" y="275" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5">Telegram OpenGL 粒子消散动效</text>
+
+  <!-- Bottom Cross-Device NAS Sync Bar -->
+  <rect x="44" y="320" width="1192" height="90" rx="20" fill="url(#syncBar)" stroke="url(#glassStroke)" stroke-width="1.2"/>
+
+  <!-- Left Sync Description -->
+  <rect x="64" y="340" width="50" height="50" rx="14" fill="#10B981" fill-opacity="0.16" stroke="#6EE7B7" stroke-opacity="0.4"/>
+  <path d="M80 361 A10 10 0 0 1 97 359 M98 369 A10 10 0 0 1 81 371" stroke="#6EE7B7" stroke-width="2" stroke-linecap="round"/>
+  <path d="M94 355 L98 360 L92 361 M84 375 L80 370 L86 369" stroke="#6EE7B7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <text x="128" y="357" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="15.5" font-weight="700">跨设备无密 NAS 同步引擎 · kang-sync.json v2</text>
+  <text x="128" y="381" fill="#A7F3D0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5">同步内容：收藏 · 置顶目录 · 漫画进度 · 多点高光 · 起飞记录 · 屏蔽项 · 白名单安全偏好</text>
+
+  <!-- Right Strict Privacy Block Pill -->
+  <rect x="742" y="335" width="474" height="60" rx="14" fill="#F43F5E" fill-opacity="0.12" stroke="#FDA4AF" stroke-opacity="0.38"/>
+  <text x="762" y="359" fill="#FDA4AF" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="700">严格隐私防泄露拦截（绝不写入共享文件）</text>
+  <text x="762" y="381" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5">SMB 账号密码 · 主机 IP 与端口 · 生物锁 · 本地路径 · 网络令牌</text>
+</svg>
