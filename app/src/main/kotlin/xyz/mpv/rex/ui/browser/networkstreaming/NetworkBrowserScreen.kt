@@ -218,9 +218,7 @@ data class NetworkBrowserScreen(
             searchOpen = !searchOpen
             if (!searchOpen) searchQuery = ""
           },
-          onSettingsClick = {
-            backstack.add(xyz.mpv.rex.kang.ui.KangSettingsRoute)
-          },
+          onSettingsClick = null,
           onDeleteClick = null,
           onRenameClick = null,
           isSingleSelection = false,

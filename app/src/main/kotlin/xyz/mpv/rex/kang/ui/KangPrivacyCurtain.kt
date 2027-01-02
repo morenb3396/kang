@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
@@ -37,28 +38,46 @@ internal class KangPrivacyCurtain(private val activity: Activity) {
   private var overlayView: FrameLayout? = null
   private var pendingFocusLossCheck: Runnable? = null
 
-  fun prepareWindowForRecentsPrivacy() {
-    // Clear FLAG_SECURE / setRecentsScreenshotEnabled(false) so ColorOS captures our real
-    // pure-black "隐私保护" curtain instead of drawing a white light-theme placeholder card.
+  fun prepareWindowForRecentsPrivacy(privacyEnabled: Boolean = true) {
+    // Keep FLAG_SECURE cleared so user screenshots & screen recordings continue to work normally.
     activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      runCatching { activity.setRecentsScreenshotEnabled(true) }
-    }
-    runCatching {
-      @Suppress("DEPRECATION")
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val desc = ActivityManager.TaskDescription.Builder()
-          .setPrimaryColor(Color.parseColor("#FF090C12"))
-          .setBackgroundColor(Color.BLACK)
-          .build()
-        activity.setTaskDescription(desc)
-      } else {
-        val desc = ActivityManager.TaskDescription(null, 0, Color.parseColor("#FF090C12"))
-        activity.setTaskDescription(desc)
-      }
-    }
+    syncRecentsPrivacyPolicy(privacyEnabled)
     // Pre-attach the overlay right away so showing it later requires ZERO view inflation/layout pass.
     ensureAttached()
+  }
+
+  /**
+   * Synchronizes Android 13–16 / ColorOS 16 TaskSnapshot protection with [privacyEnabled]:
+   * - Calls `setRecentsScreenshotEnabled(false)` when enabled so WindowManagerService / ColorOS
+   *   NEVER captures a live UI snapshot into Recents even on an ultra-fast swipe-to-Home gesture
+   *   (unlike FLAG_SECURE, this does NOT block normal screenshots or screen recordings).
+   * - Forces pure-black TaskDescription (primary, background, statusBar, navigationBar) AND a
+   *   pure-black window background drawable so the Recents placeholder card is ALWAYS pure black
+   *   instead of ColorOS's default light-theme white card + blue header bar.
+   */
+  fun syncRecentsPrivacyPolicy(privacyEnabled: Boolean) {
+    activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      runCatching { activity.setRecentsScreenshotEnabled(!privacyEnabled) }
+    }
+    if (privacyEnabled) {
+      runCatching { activity.window.setBackgroundDrawable(ColorDrawable(Color.BLACK)) }
+      runCatching {
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          val desc = ActivityManager.TaskDescription.Builder()
+            .setPrimaryColor(Color.BLACK)
+            .setBackgroundColor(Color.BLACK)
+            .setStatusBarColor(Color.BLACK)
+            .setNavigationBarColor(Color.BLACK)
+            .build()
+          activity.setTaskDescription(desc)
+        } else {
+          val desc = ActivityManager.TaskDescription(null, 0, Color.BLACK)
+          activity.setTaskDescription(desc)
+        }
+      }
+    }
   }
 
   private fun ensureAttached(): FrameLayout? {
@@ -97,25 +116,28 @@ internal class KangPrivacyCurtain(private val activity: Activity) {
       onHideExtra?.invoke()
       return
     }
-    if (!hasOtherVisibleAppWindow()) {
-      // Zero other app windows exist -> this focus loss is guaranteed to be Recents / Home / SystemUI!
-      show()
-      onShowExtra?.invoke()
+    // On Android 13+ (API 33+), Recents/Home snapshots are already hardware-blocked via
+    // setRecentsScreenshotEnabled(false) + pure-black TaskDescription, while real app-switch /
+    // home transitions invoke onPause() / onTopResumedActivityChanged(false).
+    // Skipping onWindowFocusChanged(false) on API 33+ eliminates false-positive black backgrounds
+    // behind in-app Compose Dialogs, BottomSheets, DropdownMenus, and IME keyboards.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       return
     }
-    // An in-app Dialog / BottomSheet / PopupMenu is visible: verify on the next frame whether focus
-    // moved to that in-app window or left the entire app process.
+    if (hasOtherVisibleAppWindow()) {
+      return
+    }
     val decor = activity.window?.decorView ?: return
     val check = Runnable {
       pendingFocusLossCheck = null
       if (!privacyEnabled || suppress || activity.hasWindowFocus()) return@Runnable
-      if (!anyAppWindowHasFocus()) {
+      if (!hasOtherVisibleAppWindow() && !anyAppWindowHasFocus()) {
         show()
         onShowExtra?.invoke()
       }
     }
     pendingFocusLossCheck = check
-    decor.postDelayed(check, 24L)
+    decor.postDelayed(check, 80L)
   }
 
   private fun hasOtherVisibleAppWindow(): Boolean {

@@ -23,17 +23,25 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlin.math.log2
 import kotlin.random.Random
+import xyz.mpv.rex.kang.player.AB_LOOP_A_COLOR
+import xyz.mpv.rex.kang.player.AB_LOOP_ACTIVE_COLOR
 import xyz.mpv.rex.kang.player.FineScrubPopupHud
 import xyz.mpv.rex.kang.player.FineScrubSession
 import xyz.mpv.rex.kang.player.FineScrubSnapshot
+import xyz.mpv.rex.kang.player.KangAbLoopController
+import xyz.mpv.rex.kang.player.KangAbLoopState
+import xyz.mpv.rex.kang.player.KangVideoQuickMemoryStore
+import xyz.mpv.rex.kang.player.QUICK_MEMORY_ACTIVE_COLOR
 import xyz.mpv.rex.kang.player.ShortsFraming
 import xyz.mpv.rex.kang.recording.FlightRecording
 import xyz.mpv.rex.kang.recording.WatchedVideo
@@ -943,10 +951,32 @@ private fun ShortsVideoPlayer(
   var framing by remember(video) { mutableStateOf(ShortsFraming()) }
   var transforming by remember(video) { mutableStateOf(false) }
   var scrubbing by remember(video) { mutableStateOf(false) }
+  val prefs = koinInject<PreferenceStore>()
   val recording = koinInject<FlightRecording>()
   val playbackOwner = remember { Any() }
   val watched = remember(video) {
     WatchedVideo(SmbMediaReference(video.serverId, video.file.path).toUri().toString(), video.file.name)
+  }
+  val cleanVideoKey = remember(watched.uri) { KangVideoQuickMemoryStore.normalizeKey(watched.uri) }
+  val highlights by remember(prefs, cleanVideoKey) {
+    KangVideoQuickMemoryStore.observeHighlights(prefs, cleanVideoKey)
+  }.collectAsState(initial = emptyList())
+  val rawLoopState by KangAbLoopController.state.collectAsState()
+  val activeAbLoop = if (rawLoopState.videoKey == cleanVideoKey) rawLoopState else KangAbLoopState(videoKey = cleanVideoKey)
+
+  DisposableEffect(Unit) {
+    onDispose {
+      KangAbLoopController.clear(null)
+    }
+  }
+
+  // Auto-pause Shorts playback immediately when a flight finishes
+  LaunchedEffect(recording, hostView) {
+    recording.finishedEvents.collect {
+      if (hostView?.isExiting == false && MPVLifecycleLock.isNativeInitialized) {
+        runCatching { MPVLib.setPropertyBoolean("pause", true) }
+      }
+    }
   }
   var showPlaybackButton by remember(video) { mutableStateOf(false) }
   var controlsInteraction by remember(video) { mutableStateOf(0) }
@@ -1002,8 +1032,19 @@ private fun ShortsVideoPlayer(
       scope.ensureActive()
       if (view.isExiting) return@LaunchedEffect
       streamUrl = url
-      val options = smbBufferOptions + listOf("video-unscaled=no", "video-zoom=0", "video-pan-x=0", "video-pan-y=0", "panscan=0", "pause=no", "speed=1") +
-        listOfNotNull(resumeSeconds().takeIf { it > 0 }?.let { "start=$it" })
+      val options = smbBufferOptions + listOf(
+        "video-unscaled=no",
+        "video-zoom=0",
+        "video-pan-x=0",
+        "video-pan-y=0",
+        "panscan=0",
+        "pause=no",
+        "speed=1",
+        "ab-loop-a=no",
+        "ab-loop-b=no",
+      ) + listOfNotNull(
+        resumeSeconds().takeIf { it > 0 }?.let { "start=$it" },
+      )
       view.playFileWithOptions(
         filePath = url,
         loadOptions = options.joinToString(","),
@@ -1219,6 +1260,11 @@ private fun ShortsVideoPlayer(
           }
         },
       )
+      xyz.mpv.rex.kang.player.ShortsAbLoopButton(
+        videoKey = watched.uri,
+        currentPositionSeconds = { position },
+        durationSeconds = { duration },
+      )
     }
 
     if (holdingSpeed || speedLocked) {
@@ -1248,10 +1294,13 @@ private fun ShortsVideoPlayer(
     }
 
     val folder = video.file.path.replace('\\', '/').trim('/').substringBeforeLast('/', "")
+    val highlightSeconds = remember(highlights) { highlights.map { it.seconds } }
     ShortsTimeline(
       folder = "/$folder",
       position = position,
       duration = duration,
+      highlights = highlightSeconds,
+      abLoop = activeAbLoop,
       onSeek = { seconds, exact ->
         if (showsLiveFrame && hostView?.isExiting == false) {
           MPVLib.command("seek", seconds.toString(), if (exact) "absolute+exact" else "absolute+keyframes")
@@ -1274,6 +1323,8 @@ private fun ShortsTimeline(
   folder: String,
   position: Double,
   duration: Double,
+  highlights: List<Double> = emptyList(),
+  abLoop: KangAbLoopState = KangAbLoopState(),
   onSeek: (Double, Boolean) -> Unit,
   modifier: Modifier = Modifier,
   enabled: Boolean,
@@ -1289,6 +1340,7 @@ private fun ShortsTimeline(
   val latestPosition by androidx.compose.runtime.rememberUpdatedState(position)
   val latestDuration by androidx.compose.runtime.rememberUpdatedState(duration)
   val latestEnabled by androidx.compose.runtime.rememberUpdatedState(enabled)
+  val latestHighlights by androidx.compose.runtime.rememberUpdatedState(highlights)
 
   DisposableEffect(Unit) {
     onDispose {
@@ -1369,8 +1421,13 @@ private fun ShortsTimeline(
             onTap = { offset ->
               val total = latestDuration.toFloat()
               if (!latestEnabled || total <= 0f || size.width <= 0) return@detectTapGestures
-              val target = ((offset.x / size.width.toFloat()).coerceIn(0f, 1f) * total)
-              latestSeek(target.toDouble(), true)
+              val rawTarget = ((offset.x / size.width.toFloat()).coerceIn(0f, 1f) * total).toDouble()
+              val snapToleranceSec = (10f * density / size.width.toFloat()) * total
+              val snapped = latestHighlights
+                .minByOrNull { kotlin.math.abs(it - rawTarget) }
+                ?.takeIf { kotlin.math.abs(it - rawTarget) <= snapToleranceSec }
+                ?: rawTarget
+              latestSeek(snapped, true)
             },
           )
         }
@@ -1450,6 +1507,64 @@ private fun ShortsTimeline(
           strokeWidth = strokePx,
           cap = StrokeCap.Round,
         )
+        // A-B Loop band & pins
+        if ((abLoop.aSeconds != null || abLoop.bSeconds != null) && duration > 0.0) {
+          val loopColor = if (abLoop.isLooping) AB_LOOP_ACTIVE_COLOR else AB_LOOP_A_COLOR
+          val aX = abLoop.aSeconds?.let { thumbPx + usableWidth * (it / duration).toFloat().coerceIn(0f, 1f) }
+          val bX = abLoop.bSeconds?.let { thumbPx + usableWidth * (it / duration).toFloat().coerceIn(0f, 1f) }
+          if (aX != null && bX != null) {
+            val loX = minOf(aX, bX)
+            val hiX = maxOf(aX, bX)
+            drawRect(
+              color = loopColor.copy(alpha = 0.34f),
+              topLeft = Offset(loX, centerY - strokePx * 1.4f),
+              size = Size((hiX - loX).coerceAtLeast(2f), strokePx * 2.8f),
+            )
+          }
+          val pinHalf = strokePx * 1.6f
+          if (aX != null) {
+            drawLine(
+              color = loopColor,
+              start = Offset(aX, centerY - pinHalf),
+              end = Offset(aX, centerY + pinHalf),
+              strokeWidth = 2.dp.toPx(),
+              cap = StrokeCap.Round,
+            )
+          }
+          if (bX != null) {
+            drawLine(
+              color = loopColor,
+              start = Offset(bX, centerY - pinHalf),
+              end = Offset(bX, centerY + pinHalf),
+              strokeWidth = 2.dp.toPx(),
+              cap = StrokeCap.Round,
+            )
+          }
+        }
+        // Golden multi-highlight ticks
+        if (highlights.isNotEmpty() && duration > 0.0) {
+          val tickHalf = strokePx * 1.55f
+          highlights.forEach { sec ->
+            val hx = thumbPx + usableWidth * (sec / duration).toFloat().coerceIn(0f, 1f)
+            drawLine(
+              color = QUICK_MEMORY_ACTIVE_COLOR,
+              start = Offset(hx, centerY - tickHalf),
+              end = Offset(hx, centerY + tickHalf),
+              strokeWidth = 2.dp.toPx(),
+              cap = StrokeCap.Round,
+            )
+            drawCircle(
+              color = QUICK_MEMORY_ACTIVE_COLOR.copy(alpha = 0.38f),
+              radius = 4.dp.toPx(),
+              center = Offset(hx, centerY),
+            )
+            drawCircle(
+              color = Color.White,
+              radius = 1.6.dp.toPx(),
+              center = Offset(hx, centerY),
+            )
+          }
+        }
         if (isScrubbing) {
           drawCircle(
             color = activeTrackColor.copy(alpha = 0.28f),

@@ -157,6 +157,7 @@ fun PlayerControls(
 ) {
   val spacing = MaterialTheme.spacing
   val appearancePreferences = koinInject<AppearancePreferences>()
+  val preferenceStore = koinInject<xyz.mpv.rex.preferences.preference.PreferenceStore>()
   val hideBackground by appearancePreferences.hidePlayerButtonsBackground.collectAsState()
   val showNextPreviousButtons by appearancePreferences.showNextPreviousButtons.collectAsState()
   val playerPreferences = koinInject<PlayerPreferences>()
@@ -169,8 +170,20 @@ fun PlayerControls(
   val playerGradientOpacity by playerPreferences.playerGradientOpacity.collectAsState()
   val interactionSource = remember { MutableInteractionSource() }
   val controlsShown by viewModel.controlsShown.collectAsState()
-  val areControlsLocked by viewModel.areControlsLocked.collectAsState()
   val seekBarShown by viewModel.seekBarShown.collectAsState()
+  val activeMpvPath by MPVLib.propString["path"].collectAsState()
+  val activeHighlightKey = remember(activeMpvPath) {
+    xyz.mpv.rex.kang.player.KangVideoQuickMemoryStore.canonicalKeyFromMpvPath(activeMpvPath)
+  }
+  val activeHighlights by remember(preferenceStore, activeHighlightKey) {
+    xyz.mpv.rex.kang.player.KangVideoQuickMemoryStore.observeHighlights(preferenceStore, activeHighlightKey)
+  }.collectAsState(initial = emptyList())
+  val highlightBookmarks = remember(activeHighlights) {
+    val segs = activeHighlights.mapIndexed { idx, entry ->
+      dev.vivvvek.seeker.Segment(name = "高光 #${idx + 1}", start = entry.seconds.toFloat())
+    }
+    kotlinx.collections.immutable.persistentListOf(*segs.toTypedArray())
+  }
   val pausedForCache by MPVLib.propBoolean["paused-for-cache"].collectAsState()
   val seeking by MPVLib.propBoolean["seeking"].collectAsState()
   val paused by MPVLib.propBoolean["pause"].collectAsState()
@@ -314,23 +327,15 @@ fun PlayerControls(
     }
   }
 
-  var isUnlockSliderDragging by remember { mutableStateOf(false) }
-
   LaunchedEffect(
     controlsShown,
     paused,
     isSeeking,
     resetControlsTimestamp,
-    areControlsLocked,
-    isUnlockSliderDragging,
     playerTimeToDisappear,
   ) {
-    if (controlsShown && paused == false && !isSeeking && !isUnlockSliderDragging) {
-      if (areControlsLocked) {
-        // Use 2 second delay when controls are locked
-        delay(2000L)
-        viewModel.hideControls()
-      } else if (playerTimeToDisappear > 0) {
+    if (controlsShown && paused == false && !isSeeking) {
+      if (playerTimeToDisappear > 0) {
         delay(playerTimeToDisappear.toLong())
         viewModel.hideControls()
       }
@@ -338,7 +343,7 @@ fun PlayerControls(
   }
 
   val transparentOverlay by animateFloatAsState(
-    if (controlsShown && !areControlsLocked) .8f else 0f,
+    if (controlsShown) .8f else 0f,
     animationSpec = playerControlsExitAnimationSpec(),
     label = "controls_transparent_overlay",
   )
@@ -381,7 +386,6 @@ fun PlayerControls(
       ) {
         val (topLeftControls, topRightControls) = createRefs()
         val (volumeSlider, brightnessSlider) = createRefs()
-        val unlockControlsButton = createRef()
         val (bottomRightControls, bottomLeftControls) = createRefs()
         val playerPauseButton = createRef()
         val playerLoadingRef = createRef()
@@ -457,14 +461,14 @@ fun PlayerControls(
         }
 
         val areSlidersShown = isBrightnessSliderShown || isVolumeSliderShown
-        val areButtonsVisible = controlsShown && !areControlsLocked && !areSlidersShown
+        val areButtonsVisible = controlsShown && !areSlidersShown
 
         val currentPlayerUpdate by viewModel.playerUpdate.collectAsState()
         val isSpeedLocked by viewModel.isSpeedLocked.collectAsState()
         val osdTopMargin by animateDpAsState(
           targetValue = if (
             areButtonsVisible ||
-              (controlsShown && !areControlsLocked &&
+              (controlsShown &&
                 doubleTapSeekAmount == 0 &&
                 (currentPlayerUpdate !is PlayerUpdates.None ||
                   (isSpeedLocked && abs((playbackSpeed ?: 1f) - 1f) > 0.01f)))
@@ -982,24 +986,6 @@ fun PlayerControls(
             }
         }
 
-        AnimatedVisibility(
-          visible = controlsShown && areControlsLocked,
-          enter = fadeIn(),
-          exit = fadeOut(),
-          modifier =
-            Modifier
-              .constrainAs(unlockControlsButton) {
-                bottom.linkTo(parent.bottom, spacing.extraLarge)
-                start.linkTo(parent.start)
-                end.linkTo(parent.end)
-              },
-        ) {
-          SlideToUnlock(
-            onUnlock = { viewModel.unlockControls() },
-            onDraggingChanged = { isDragging -> isUnlockSliderDragging = isDragging },
-          )
-        }
-
         PlayerLoadingIndicator(
           loadingState = loadingState,
           modifier =
@@ -1019,7 +1005,7 @@ fun PlayerControls(
 
         AnimatedVisibility(
           visible =
-            ((controlsShown && !areSlidersShown) && !areControlsLocked) && !loadingState.visible && playbackControlsPosition != PlaybackControlsPosition.Hide,
+            (controlsShown && !areSlidersShown) && !loadingState.visible && playbackControlsPosition != PlaybackControlsPosition.Hide,
           enter = fadeIn(playerControlsEnterAnimationSpec()),
           exit = fadeOut(playerControlsExitAnimationSpec()),
           modifier =
@@ -1357,7 +1343,7 @@ fun PlayerControls(
         }
 
         AnimatedVisibility(
-          visible = (controlsShown || seekBarShown) && !areControlsLocked,
+          visible = controlsShown || seekBarShown,
           enter =
             if (!reduceMotion) {
               slideInVertically(playerControlsEnterAnimationSpec()) { it } +
@@ -1516,7 +1502,7 @@ fun PlayerControls(
               },
               positionTimerOnClick = {},
               chapters = persistentListOf(),
-              bookmarks = persistentListOf(),
+              bookmarks = highlightBookmarks,
               paused = isPlaybackPaused,
               readAheadValue = { readAheadPosition },
               seekbarStyle = seekbarStyle,
@@ -1527,7 +1513,7 @@ fun PlayerControls(
         }
 
         AnimatedVisibility(
-          visible = controlsShown && !areControlsLocked,
+          visible = controlsShown,
           enter =
             if (!reduceMotion) {
               slideInHorizontally(playerControlsEnterAnimationSpec()) { -it } +
@@ -1591,7 +1577,7 @@ fun PlayerControls(
         }
 
         AnimatedVisibility(
-          visible = controlsShown && !areControlsLocked,
+          visible = controlsShown,
           enter =
             if (!reduceMotion) {
               slideInHorizontally(
@@ -1668,7 +1654,7 @@ fun PlayerControls(
       }
 
         AnimatedVisibility(
-          visible = controlsShown && !areControlsLocked && !areSlidersShown,
+          visible = controlsShown && !areSlidersShown,
           enter =
             if (!reduceMotion) {
               slideInHorizontally(playerControlsEnterAnimationSpec()) { it } +
@@ -1770,7 +1756,7 @@ fun PlayerControls(
         }
 
         AnimatedVisibility(
-          visible = controlsShown && !areControlsLocked && !isPortrait && !areSlidersShown,
+          visible = controlsShown && !isPortrait && !areSlidersShown,
           enter =
             if (!reduceMotion) {
               slideInHorizontally(playerControlsEnterAnimationSpec()) { -it } +

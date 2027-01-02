@@ -83,6 +83,9 @@ import xyz.mpv.rex.kang.player.smbBufferOptions
 import xyz.mpv.rex.utils.media.MediaFormatter
 import xyz.mpv.rex.utils.storage.FileTypeUtils
 import com.github.k1rakishou.fsaf.FileManager
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.unit.dp
 import `is`.xyz.mpv.MPVLib
 import `is`.xyz.mpv.MPVNode
 import kotlinx.coroutines.Dispatchers
@@ -142,6 +145,8 @@ class PlayerActivity :
   /**
    * Delegate for hardware and media key event handling.
    */
+  private val bossKeyDetector = xyz.mpv.rex.kang.player.KangBossKeyDetector()
+
   private val keyEventHandler by lazy {
     PlayerKeyEventHandler(
       viewModel = viewModel,
@@ -1205,7 +1210,7 @@ class PlayerActivity :
   }
 
   private fun applyPlayerPrivacyWindowFlags(enabled: Boolean) {
-    privacyCurtain.prepareWindowForRecentsPrivacy()
+    privacyCurtain.prepareWindowForRecentsPrivacy(enabled)
     runCatching { player.setSecure(false) }
     if (!enabled) {
       privacyCurtain.hide()
@@ -1260,6 +1265,11 @@ class PlayerActivity :
             visible = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && !isInPictureInPictureMode,
             showIdleTakeoff = true,
           )
+          LaunchedEffect(Unit) {
+            flightRecording.finishedEvents.collect {
+              runCatching { viewModel.pause() }
+            }
+          }
         }
       }
     }
@@ -1291,25 +1301,15 @@ class PlayerActivity :
 
   override fun onUserLeaveHint() {
     super.onUserLeaveHint()
-    val willPip = playerPreferences.autoPiPOnNavigation.get() && isReady && !isFinishing
     val isInPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) isInPictureInPictureMode else false
-    if (privacyPreferences.enabled.get() && !isInPip && !willPip) {
+    if (privacyPreferences.enabled.get() && !isInPip && !pipController.isEnteringPip) {
       privacyCurtain.show()
       player.visibility = android.view.View.INVISIBLE
     }
-    // Use Android's automatic transition on Android 12+ for a smooth Home gesture.
-    if (willPip) {
-      miniPlayerStateManager.clearState()
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-        // Android 11 and below require explicit PiP entry.
-        pipController.enterPipMode()
-      }
-    } else if (isReady && !isFinishing) {
-      val isEnding = isUserFinishing || isFinishing
-      val shouldAllowBackgroundPlayback = isManualBackgroundPlayback
-      if (shouldAllowBackgroundPlayback) {
-        startBackgroundPlayback()
-      }
+    // Kang policy: NEVER auto-enter PiP or background playback on Home/navigation.
+    // Only explicit manual PiP button tap enters PiP.
+    if (!isInPip && !pipController.isEnteringPip) {
+      runCatching { viewModel.pause() }
     }
   }
 
@@ -1526,24 +1526,14 @@ class PlayerActivity :
       audioController.unregisterNoisyReceiver()
 
       // Handle background playback based on preferences
-      val isEnding = isUserFinishing || isFinishing
       val isPipDismissed = wasInPipMode && !isChangingConfigurations
-      
-      val shouldAllowBackgroundPlayback = isManualBackgroundPlayback
-      
-      if (!shouldAllowBackgroundPlayback) {
-        viewModel.pause()
-        miniPlayerStateManager.clearState()
-        if (isPipDismissed) {
-          endBackgroundPlayback()
-          finish()
-        }
-      } else {
-        startBackgroundPlayback()
-        if (!isInBackgroundPlayback) {
-          // Ensure video is disabled when hidden, even if it wasn't handled in onPause (e.g. multi-window)
-          disableVideoForBackground()
-        }
+      // Kang policy: background audio playback is disabled; always pause when activity stops.
+      isManualBackgroundPlayback = false
+      viewModel.pause()
+      miniPlayerStateManager.clearState()
+      if (isPipDismissed) {
+        endBackgroundPlayback()
+        finish()
       }
     }.onFailure { e ->
       Log.e(TAG, "Error during onStop", e)
@@ -2705,6 +2695,39 @@ class PlayerActivity :
    * @param event The key event
    * @return true if event was handled, false otherwise
    */
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (privacyPreferences.volumeDownBossKey.get()) {
+      when (event.action) {
+        KeyEvent.ACTION_DOWN -> {
+          if (bossKeyDetector.onKeyDown(event.keyCode, event.repeatCount)) {
+            xyz.mpv.rex.kang.player.KangAudioSafety.executeEmergencyBossKey(
+              activity = this,
+              onImmediatePauseAndMute = {
+                runCatching {
+                  MPVLib.setPropertyBoolean("mute", true)
+                  viewModel.pause()
+                }
+                mediaSessionController.suspendForPrivacy()
+                flightRecording.pauseActiveSession()
+              },
+              onShowPrivacyCurtain = {
+                privacyCurtain.show()
+                if (player.visibility != android.view.View.INVISIBLE) {
+                  player.visibility = android.view.View.INVISIBLE
+                }
+              },
+            )
+            return true
+          }
+        }
+        KeyEvent.ACTION_UP -> {
+          bossKeyDetector.onKeyUp(event.keyCode)
+        }
+      }
+    }
+    return super.dispatchKeyEvent(event)
+  }
+
   override fun onKeyUp(
     keyCode: Int,
     event: KeyEvent?,

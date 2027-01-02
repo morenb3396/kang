@@ -67,12 +67,16 @@ import xyz.mpv.rex.domain.network.NetworkConnection
 import xyz.mpv.rex.domain.network.NetworkFile
 import xyz.mpv.rex.domain.network.NetworkProtocol
 import xyz.mpv.rex.domain.network.smbInitialPath
+import xyz.mpv.rex.kang.catalog.kangFilterVideoCovers
 import xyz.mpv.rex.kang.catalog.kangHiddenFolders
 import xyz.mpv.rex.kang.catalog.kangHiddenMedia
 import xyz.mpv.rex.kang.catalog.normalizeRemotePath
 import xyz.mpv.rex.kang.catalog.shortsFavorites
+import xyz.mpv.rex.kang.player.KangVideoQuickMemoryStore
 import xyz.mpv.rex.kang.server.kangMangaProgressJson
 import xyz.mpv.rex.kang.server.kangPinnedFoldersJson
+import xyz.mpv.rex.preferences.AppearancePreferences
+import xyz.mpv.rex.preferences.PrivacyPreferences
 import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.repository.NetworkRepository
@@ -109,28 +113,63 @@ internal fun KangSmbSyncHost() {
     )
   }
 
-  // 2. Auto-push local favorites, favorite directories, pinned folders, and manga progress changes (debounced 1.5s).
+  // 2. Auto-push local favorites, highlights, flight records, hidden items, and safe settings changes (debounced 1.5s).
+  val appearancePrefs = koinInject<AppearancePreferences>()
+  val privacyPrefs = koinInject<PrivacyPreferences>()
   LaunchedEffect(target?.serverId, target?.folderPath, autoEnabled) {
     if (target == null || !autoEnabled) return@LaunchedEffect
     val favDirsFlow = database.catalogDao().observeAll()
       .map { dirs -> dirs.filter { it.favorite }.map { it.id }.sorted() }
       .distinctUntilChanged()
-    val hiddenChangesFlow = combine(
+    val flightsFlow = database.flightRecordDao().observeRecords()
+      .map { list -> list.map { it.record.id } }
+      .distinctUntilChanged()
+    val extraUserChangesFlow = combine(
       prefs.kangHiddenMedia().changes(),
       prefs.kangHiddenFolders().changes(),
-      ::Pair,
-    )
+      KangVideoQuickMemoryStore.highlightsPref(prefs).changes(),
+      flightsFlow,
+    ) { hm, hf, hl, fl -> listOf(hm, hf, hl, fl) }
+
     combine(
       prefs.shortsFavorites().changes(),
       prefs.kangPinnedFoldersJson().changes(),
       prefs.kangMangaProgressJson().changes(),
       favDirsFlow,
-      hiddenChangesFlow,
-    ) { favs, pins, manga, favDirs, hidden -> listOf(favs, pins, manga, favDirs, hidden) }
+      extraUserChangesFlow,
+    ) { favs, pins, manga, favDirs, extra -> listOf(favs, pins, manga, favDirs, extra) }
       .drop(1)
       .debounce(1_500L)
       .collect {
         if (!KangSmbSyncEngine.isApplyingRemote) {
+          val mode = if (KangSmbSyncEngine.hasCompletedInitialPull) {
+            KangSyncMode.PUSH_OVERWRITE
+          } else {
+            KangSyncMode.MERGE
+          }
+          KangSmbSyncEngine.sync(
+            mode = mode,
+            prefs = prefs,
+            database = database,
+            repository = repository,
+            silent = true,
+          )
+        }
+      }
+  }
+  LaunchedEffect(target?.serverId, target?.folderPath, autoEnabled) {
+    if (target == null || !autoEnabled) return@LaunchedEffect
+    combine(
+      appearancePrefs.darkMode.changes(),
+      appearancePrefs.kangGlassMode.changes(),
+      privacyPrefs.volumeDownBossKey.changes(),
+      prefs.kangFilterVideoCovers().changes(),
+    ) { dm, gm, boss, cover -> listOf(dm, gm, boss, cover) }
+      .drop(1)
+      .debounce(1_500L)
+      .collect {
+        if (!KangSmbSyncEngine.isApplyingRemote && prefs.kangSyncSettingsEnabled().get()) {
+          prefs.kangSyncSettingsModifiedAtMs().set(System.currentTimeMillis())
           val mode = if (KangSmbSyncEngine.hasCompletedInitialPull) {
             KangSyncMode.PUSH_OVERWRITE
           } else {
@@ -162,10 +201,16 @@ internal fun KangSmbSyncSettingsContent(repository: NetworkRepository) {
   val targetPref = remember(prefs) { prefs.kangSyncTargetJson() }
   val autoPref = remember(prefs) { prefs.kangSyncAutoEnabled() }
   val lastAtPref = remember(prefs) { prefs.kangSyncLastAtMs() }
+  val syncSettingsPref = remember(prefs) { prefs.kangSyncSettingsEnabled() }
+  val syncHighlightsPref = remember(prefs) { prefs.kangSyncHighlightsEnabled() }
+  val syncFlightsPref = remember(prefs) { prefs.kangSyncFlightsEnabled() }
 
   val targetRaw by targetPref.collectAsState()
   val autoEnabled by autoPref.collectAsState()
   val lastAtMs by lastAtPref.collectAsState()
+  val syncSettingsEnabled by syncSettingsPref.collectAsState()
+  val syncHighlightsEnabled by syncHighlightsPref.collectAsState()
+  val syncFlightsEnabled by syncFlightsPref.collectAsState()
   val syncState by KangSmbSyncEngine.state.collectAsState()
 
   val target = remember(targetRaw) { KangSyncTargetStore.decode(targetRaw) }
@@ -177,7 +222,7 @@ internal fun KangSmbSyncSettingsContent(repository: NetworkRepository) {
 
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     Text(
-      text = "在选定的 SMB 文件夹中建立 $KANG_SYNC_FILE_NAME，保存收藏文件名、收藏目录、首页快捷目录与漫画阅读记忆（不含任何密码）。换设备后选中同一文件夹即可一键同步。",
+      text = "在选定的 SMB 文件夹中建立 $KANG_SYNC_FILE_NAME，跨设备同步收藏、快捷目录、漫画进度、视频高光书签、起飞记录及外观/手势/播放设置（严格不含密码、服务器地址与生物识别）。",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -243,7 +288,10 @@ internal fun KangSmbSyncSettingsContent(repository: NetworkRepository) {
             Text(
               text = buildString {
                 append(if (s.remoteCreated) "已新建 $KANG_SYNC_FILE_NAME · " else "同步完成 · ")
-                append("收藏文件 ${s.favoriteFiles}、收藏目录 ${s.favoriteDirectories}、快捷目录 ${s.pinnedFolders}、漫画进度 ${s.mangaProgress}")
+                append("收藏 ${s.favoriteFiles}、目录 ${s.favoriteDirectories}、高光 ${s.videoHighlights}、起飞 ${s.flightRecords}")
+                if (s.syncedSettingsCount > 0) {
+                  append("、配置 ${s.syncedSettingsCount} 项")
+                }
               },
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.primary,
@@ -366,12 +414,54 @@ internal fun KangSmbSyncSettingsContent(repository: NetworkRepository) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
           Text("自动同步", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
           Text(
-            "启动时自动合并，收藏/置顶/漫画进度变动时自动写入 $KANG_SYNC_FILE_NAME",
+            "启动时自动合并，变动时自动写入 $KANG_SYNC_FILE_NAME",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
         KangLiquidToggle(checked = autoEnabled, onCheckedChange = { autoPref.set(it) })
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+          Text("同步外观、手势与播放设置", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+          Text(
+            "含液态玻璃、Shorts 目录、防社死开关与手势偏好（不含密码/生物识别）",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        KangLiquidToggle(checked = syncSettingsEnabled, onCheckedChange = { syncSettingsPref.set(it) })
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+          Text("同步视频高光书签", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+          Text(
+            "合并同步所有 SMB 视频的多点高光时间戳",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        KangLiquidToggle(checked = syncHighlightsEnabled, onCheckedChange = { syncHighlightsPref.set(it) })
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+          Text("同步起飞记录与统计", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+          Text(
+            "按记录 ID 无损合并起飞时长与观看过的 SMB 媒体",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        KangLiquidToggle(checked = syncFlightsEnabled, onCheckedChange = { syncFlightsPref.set(it) })
       }
     }
   }

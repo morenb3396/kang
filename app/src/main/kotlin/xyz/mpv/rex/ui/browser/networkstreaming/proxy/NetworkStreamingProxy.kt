@@ -122,6 +122,9 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
   // Store active connections and their clients
   private val activeStreams = ConcurrentHashMap<String, StreamInfo>()
 
+  // Shared warm SMB clients for thumbnail probes so each cover skips TCP + NTLM handshake (6-8 RTTs)
+  private val sharedThumbClients = ConcurrentHashMap<String, NetworkClient>()
+
   // Bounded RAM cache for pre-cached remembered video segments (e.g. quick-memory bookmark windows)
   private val prefetchLock = Any()
   private val prefetchedSegments = LinkedHashMap<String, PrefetchedSegment>(4, 0.75f, true)
@@ -301,7 +304,12 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
     val client: NetworkClient,
     var fileSize: Long = -1L,
     var mimeType: String = "video/mp4",
+    val isThumbnailProbe: Boolean = false,
+    val isSharedClient: Boolean = false,
   )
+
+  private fun sharedThumbKey(connection: NetworkConnection): String =
+    "${connection.id}|${connection.host.trim().lowercase()}:${connection.port}|${connection.username}|${connection.smbShareName.lowercase()}"
 
   /**
    * Register a stream for proxying
@@ -314,7 +322,15 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
     fileSize: Long = -1L,
     mimeType: String = FileTypeUtils.getMimeTypeFromExtension(java.io.File(filePath).extension).takeIf { it != "*/*" } ?: "video/mp4",
   ): String {
-    val client = NetworkClientFactory.createClient(connection)
+    val isThumb = streamId.startsWith("thumb_")
+    val useShared = isThumb && connection.protocol == NetworkProtocol.SMB
+    val client = if (useShared) {
+      sharedThumbClients.computeIfAbsent(sharedThumbKey(connection)) {
+        NetworkClientFactory.createClient(connection)
+      }
+    } else {
+      NetworkClientFactory.createClient(connection)
+    }
 
     val streamInfo = StreamInfo(
       connection = connection,
@@ -322,6 +338,8 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
       client = client,
       fileSize = fileSize,
       mimeType = mimeType,
+      isThumbnailProbe = isThumb,
+      isSharedClient = useShared,
     )
 
     activeStreams[streamId] = streamInfo
@@ -356,10 +374,12 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
    */
   fun unregisterStream(streamId: String) {
     activeStreams.remove(streamId)?.let { streamInfo ->
-      proxyScope.launch {
-        try {
-          streamInfo.client.disconnect()
-        } catch (_: Exception) {}
+      if (!streamInfo.isSharedClient) {
+        proxyScope.launch {
+          try {
+            streamInfo.client.disconnect()
+          } catch (_: Exception) {}
+        }
       }
     }
   }
@@ -375,6 +395,9 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
   private fun cleanup() {
     val streamIds = activeStreams.keys.toList()
     streamIds.forEach { unregisterStream(it) }
+    val pooled = sharedThumbClients.values.toList()
+    sharedThumbClients.clear()
+    pooled.forEach { c -> runCatching { proxyScope.launch { runCatching { c.disconnect() } } } }
     inFlightPrefetches.values.forEach { it.cancel() }
     inFlightPrefetches.clear()
     synchronized(prefetchLock) { prefetchedSegments.clear() }
@@ -433,13 +456,20 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
     }
 
     // Get file size if not known
-    if (streamInfo.fileSize < 0) {
+    if (streamInfo.fileSize <= 0L) {
       streamInfo.fileSize = getFileSize(streamInfo)
     }
 
     val fileSize = streamInfo.fileSize
-    val rangeEnd = end ?: (fileSize - 1)
-    val contentLength = rangeEnd - start + 1
+    if (fileSize <= 0L || start >= fileSize) {
+      return newFixedLengthResponse(
+        Response.Status.INTERNAL_ERROR,
+        MIME_PLAINTEXT,
+        "Unable to resolve stream size",
+      )
+    }
+    val rangeEnd = (end ?: (fileSize - 1)).coerceAtMost(fileSize - 1)
+    val contentLength = (rangeEnd - start + 1).coerceAtLeast(1L)
 
     // Get stream with offset
     val inputStream = getStreamWithOffset(streamInfo, start, contentLength)
@@ -504,9 +534,15 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
   private fun getFileSize(streamInfo: StreamInfo): Long {
     return runBlocking {
       try {
-        when (streamInfo.client) {
+        val activeClient = if (streamInfo.client is SmbNegotiatingClient) {
+          streamInfo.client.activeClient()
+        } else {
+          streamInfo.client
+        }
+        val resolved = if (activeClient === streamInfo.client) streamInfo else streamInfo.copy(client = activeClient)
+        when (resolved.client) {
           is xyz.mpv.rex.ui.browser.networkstreaming.clients.SmbClient -> {
-            getFileSizeSMB(streamInfo)
+            getFileSizeSMB(resolved)
           }
 
           is xyz.mpv.rex.ui.browser.networkstreaming.clients.FtpClient -> {
@@ -537,10 +573,51 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
   }
 
   /**
-   * Get the file size using SMB.
-   * Opens a discrete connection, queries the file, and tears the socket down immediately.
+   * Get the file size using SMB, reusing the shared [SmbClient] session so slow links
+   * do not waste 6-8 RTTs on a fresh TCP + NTLM handshake.
    */
   private suspend fun getFileSizeSMB(streamInfo: StreamInfo): Long {
+    val relativePath = when {
+      streamInfo.filePath.startsWith("smb://", ignoreCase = true) -> {
+        val pathAfterProtocol = streamInfo.filePath.substring(6)
+        val firstSlash = pathAfterProtocol.indexOf('/')
+        if (firstSlash == -1) return -1L
+        val pathAfterHost = pathAfterProtocol.substring(firstSlash + 1)
+        val secondSlash = pathAfterHost.indexOf('/')
+        if (secondSlash == -1) "" else pathAfterHost.substring(secondSlash + 1)
+      }
+      else -> streamInfo.filePath.trim('/')
+    }
+    val smbPath = relativePath.replace('/', '\\')
+
+    val sharedClient = streamInfo.client as? SmbClient
+    if (sharedClient != null) {
+      return runCatching {
+        sharedClient.withSharedSession { session, shareName ->
+          val diskShare = session.connectShare(shareName) as DiskShare
+          try {
+            val file = diskShare.openFile(
+              smbPath,
+              EnumSet.of(AccessMask.GENERIC_READ),
+              null,
+              EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
+              SMB2CreateDisposition.FILE_OPEN,
+              null,
+            )
+            try {
+              file.fileInformation.standardInformation.endOfFile
+            } finally {
+              runCatching { file.close() }
+            }
+          } finally {
+            runCatching { diskShare.close() }
+          }
+        }
+      }.onFailure { e ->
+        Log.e(TAG, "SMB shared getFileSize error: ${e.message}", e)
+      }.getOrDefault(-1L)
+    }
+
     var smbClient: SMBClient? = null
     var connection: Connection? = null
     var session: Session? = null
@@ -548,46 +625,13 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
     var file: com.hierynomus.smbj.share.File? = null
 
     try {
-      Log.d(TAG, "SMB getFileSize called")
-      Log.d(TAG, "  Connection path: ${streamInfo.connection.path}")
-      Log.d(TAG, "  File path: ${streamInfo.filePath}")
-
-      // Extract the base share name, explicitly rejecting nested paths
       val shareName = streamInfo.connection.smbShareName
-
-      if (shareName.isEmpty() || shareName.contains('/')) {
-        Log.e(TAG, "SMB: Invalid share name: $shareName")
-        return -1L
-      }
-
-      // Isolate the relative file path within the share.
-      // Expected input format: smb://host/shareName/path/to/file.mkv
-      val relativePath = when {
-        streamInfo.filePath.startsWith("smb://", ignoreCase = true) -> {
-          // Bypassing standard URI parsing to avoid premature encoding shifts
-          val pathAfterProtocol = streamInfo.filePath.substring(6) 
-          val firstSlash = pathAfterProtocol.indexOf('/')
-          if (firstSlash == -1) {
-            Log.e(TAG, "Invalid SMB path format")
-            return -1L
-          }
-
-          val pathAfterHost = pathAfterProtocol.substring(firstSlash + 1)
-          val secondSlash = pathAfterHost.indexOf('/')
-          if (secondSlash == -1) "" else pathAfterHost.substring(secondSlash + 1)
-        }
-        else -> streamInfo.filePath.trim('/')
-      }
-
-      val smbPath = relativePath.replace('/', '\\')
-
+      if (shareName.isEmpty() || shareName.contains('/')) return -1L
       val smbConfig = SmbConfig.builder()
         .withTimeout(30000, TimeUnit.MILLISECONDS)
         .withSoTimeout(35000, TimeUnit.MILLISECONDS)
         .build()
-        
       smbClient = SMBClient(smbConfig)
-
       val authContext = if (streamInfo.connection.isAnonymous) {
         AuthenticationContext.anonymous()
       } else {
@@ -597,11 +641,9 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
           null,
         )
       }
-
       connection = smbClient.connect(streamInfo.connection.host, streamInfo.connection.port)
       session = connection.authenticate(authContext)
       diskShare = session.connectShare(shareName) as DiskShare
-      
       file = diskShare.openFile(
         smbPath,
         EnumSet.of(AccessMask.GENERIC_READ),
@@ -610,9 +652,7 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
         SMB2CreateDisposition.FILE_OPEN,
         null,
       )
-      
       return file.fileInformation.standardInformation.endOfFile
-
     } catch (e: Exception) {
       Log.e(TAG, "SMB getFileSize error: ${e.message}", e)
       return -1L
@@ -1047,6 +1087,8 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
             diskShare = diskShare,
             initialOffset = offset,
             contentLength = contentLength,
+            blockSize = if (streamInfo.isThumbnailProbe) PrefetchingSmbInputStream.THUMB_BLOCK_SIZE else PrefetchingSmbInputStream.BLOCK_SIZE,
+            prefetchDepth = if (streamInfo.isThumbnailProbe) 1 else PrefetchingSmbInputStream.PREFETCH_DEPTH,
           )
         } catch (e: Exception) {
           runCatching { diskShare.close() }
@@ -1115,23 +1157,28 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
     private val diskShare: DiskShare,
     initialOffset: Long,
     private val contentLength: Long,
+    private val blockSize: Int = BLOCK_SIZE,
+    prefetchDepth: Int = PREFETCH_DEPTH,
   ) : InputStream() {
 
     companion object {
       private const val TAG = "NetworkStreamingProxy"
 
-      /** Size of each SMB2 read issued by the prefetch thread. */
-      private const val BLOCK_SIZE = 1024 * 1024
+      /** Size of each SMB2 read issued by the prefetch thread for video playback (1 MiB). */
+      const val BLOCK_SIZE = 1024 * 1024
 
-      /** Blocks buffered ahead of the consumer (double buffering). */
-      private const val PREFETCH_DEPTH = 2
+      /** Lightweight read block size for thumbnail header/keyframe probes (128 KiB — 16x less slow-link waste). */
+      const val THUMB_BLOCK_SIZE = 128 * 1024
+
+      /** Blocks buffered ahead of the consumer for playback streams. */
+      const val PREFETCH_DEPTH = 3
 
       /** Sentinel pushed by the prefetch thread to signal EOF / error. */
       private val EOF_MARKER = ByteArray(0)
     }
 
     /** Block queue; [EOF_MARKER] signals EOF / error (null is not allowed). */
-    private val queue = ArrayBlockingQueue<ByteArray>(PREFETCH_DEPTH)
+    private val queue = ArrayBlockingQueue<ByteArray>(prefetchDepth.coerceAtLeast(1))
 
     private var currentBlock: ByteArray? = null
     private var blockPos = 0
@@ -1155,7 +1202,7 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
         while (!closed.get()) {
           val remaining = contentLength - bytesReadFromFile
           if (remaining <= 0) break
-          val requestLen = minOf(BLOCK_SIZE.toLong(), remaining).toInt()
+          val requestLen = minOf(blockSize.toLong(), remaining).toInt()
           val block = ByteArray(requestLen)
           val n = fileHandle.read(block, readPosition, 0, requestLen)
           if (n <= 0) break // EOF or error
@@ -1222,7 +1269,7 @@ class NetworkStreamingProxy private constructor() : NanoHTTPD("127.0.0.1", 0) {
     override fun available(): Int {
       if (closed.get() || eof) return 0
       val inCurrent = currentBlock?.let { it.size - blockPos } ?: 0
-      return inCurrent + queue.size * BLOCK_SIZE
+      return inCurrent + queue.size * blockSize
     }
 
     override fun close() {

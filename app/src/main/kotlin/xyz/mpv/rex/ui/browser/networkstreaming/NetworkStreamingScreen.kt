@@ -200,7 +200,7 @@ object NetworkStreamingScreen : Screen {
               }
               Box(
                 modifier = Modifier
-                  .padding(horizontal = 4.dp)
+                  .padding(start = 4.dp, end = 10.dp)
                   .size(40.dp)
                   .kangGlass(CircleShape, emphasized = true, tier = KangGlassTier.Chrome)
                   .kangJellyClickable(targetScale = 0.90f) {
@@ -212,25 +212,6 @@ object NetworkStreamingScreen : Screen {
                 Icon(
                   Icons.Filled.Search,
                   contentDescription = "全局搜索",
-                  modifier = Modifier.size(20.dp),
-                  tint = MaterialTheme.colorScheme.onSurface,
-                )
-              }
-              Box(
-                modifier = Modifier
-                  .padding(start = 4.dp, end = 10.dp)
-                  .size(40.dp)
-                  .kangGlass(CircleShape, emphasized = true, tier = KangGlassTier.Chrome)
-                  .kangJellyClickable(targetScale = 0.90f) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (backstack.lastOrNull() == MainScreen) MainScreen.requestSettings()
-                    else backstack.add(xyz.mpv.rex.kang.ui.KangSettingsRoute)
-                  },
-                contentAlignment = Alignment.Center,
-              ) {
-                Icon(
-                  Icons.Filled.Settings,
-                  contentDescription = stringResource(R.string.settings),
                   modifier = Modifier.size(20.dp),
                   tint = MaterialTheme.colorScheme.onSurface,
                 )

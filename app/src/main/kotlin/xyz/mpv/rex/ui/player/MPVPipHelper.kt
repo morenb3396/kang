@@ -97,7 +97,8 @@ class MPVPipHelper(
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-          setAutoEnterEnabled(playerPreferences.autoPiPOnNavigation.get())
+          // Kang policy: NEVER auto-enter PiP on Home/gesture navigation; manual PiP button only.
+          setAutoEnterEnabled(false)
         }
 
         setActions(createPipActions())

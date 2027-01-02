@@ -7,6 +7,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicBoolean
@@ -141,5 +142,28 @@ class ThumbnailPriorityTest {
       KangThumbnailPriority.leavePage(t2)
       KangThumbnailPriority.leavePage(t1)
     }
+  }
+
+  @Test
+  fun slowNetworkThrottleDropsToSingleWorkerAndRecoversAfterFastStreak() {
+    val throttle = KangSlowNetworkThrottle(slowThresholdMs = 1_200L, fastThresholdMs = 450L, fastRecoveryStreak = 3)
+    assertFalse(throttle.isSlowNetwork)
+
+    // Slow probe (> 1200ms) immediately flips to slow mode (1 serial worker)
+    assertTrue(throttle.recordProbe(elapsedMs = 1_500L, succeeded = true))
+    assertTrue(throttle.isSlowNetwork)
+
+    // Two fast probes are not enough yet
+    assertFalse(throttle.recordProbe(elapsedMs = 200L, succeeded = true))
+    assertFalse(throttle.recordProbe(elapsedMs = 250L, succeeded = true))
+    assertTrue(throttle.isSlowNetwork)
+
+    // Third consecutive fast probe recovers normal concurrency
+    assertTrue(throttle.recordProbe(elapsedMs = 300L, succeeded = true))
+    assertFalse(throttle.isSlowNetwork)
+
+    // Any probe failure also immediately drops back to slow serial mode
+    assertTrue(throttle.recordProbe(elapsedMs = 400L, succeeded = false))
+    assertTrue(throttle.isSlowNetwork)
   }
 }

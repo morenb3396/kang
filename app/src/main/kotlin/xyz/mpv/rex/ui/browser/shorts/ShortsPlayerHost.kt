@@ -44,6 +44,15 @@ fun ShortsPlayerHost(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val headless = koinInject<HeadlessPlaybackController>()
     val tearingDown by MPVLifecycleLock.isTearingDown.collectAsState()
+
+    // Fix critical bug: pause & mute Shorts immediately if Bluetooth or wired headphones disconnect!
+    xyz.mpv.rex.kang.player.BecomingNoisyEffect(enabled = !tearingDown) {
+        runCatching {
+            MPVLib.setPropertyBoolean("pause", true)
+            MPVLib.setPropertyBoolean("mute", true)
+        }
+        onPauseUpdate(true)
+    }
     
     val mpvView = remember {
         val parser = context.resources.getLayout(R.layout.shorts_dummy_layout)

@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import xyz.mpv.rex.kang.player.FineScrubPopupHud
 import xyz.mpv.rex.kang.player.FineScrubSession
 import xyz.mpv.rex.kang.player.FineScrubSnapshot
+import xyz.mpv.rex.kang.player.KangAbLoopController
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Size
@@ -349,6 +350,10 @@ fun SeekbarWithTimers(
 
       FineScrubPopupHud(snapshot = fineScrubSnapshot, verticalOffsetDp = 100.dp)
 
+      val kangAbLoop by KangAbLoopController.state.collectAsState()
+      val effectiveLoopStart = loopStart ?: kangAbLoop.aSeconds?.toFloat()
+      val effectiveLoopEnd = loopEnd ?: kangAbLoop.bSeconds?.toFloat()
+
       when (seekbarStyle) {
         SeekbarStyle.Standard -> {
           StandardSeekbar(
@@ -357,6 +362,8 @@ fun SeekbarWithTimers(
             readAheadValue = readAheadValue,
             chapters = chapters,
             bookmarks = bookmarks,
+            loopStart = effectiveLoopStart,
+            loopEnd = effectiveLoopEnd,
             isCancelActive = isCancelActive,
             onSeek = handleSeek,
             onSeekFinished = handleSeekFinished,
@@ -370,6 +377,8 @@ fun SeekbarWithTimers(
             readAheadValue = readAheadValue,
             chapters = chapters,
             bookmarks = bookmarks,
+            loopStart = effectiveLoopStart,
+            loopEnd = effectiveLoopEnd,
             isPaused = paused,
             isScrubbing = isUserInteracting,
             useWavySeekbar = true,
@@ -387,6 +396,8 @@ fun SeekbarWithTimers(
             readAheadValue = readAheadValue,
             chapters = chapters,
             bookmarks = bookmarks,
+            loopStart = effectiveLoopStart,
+            loopEnd = effectiveLoopEnd,
             isPaused = paused,
             isScrubbing = isUserInteracting,
             useWavySeekbar = true,
@@ -404,6 +415,8 @@ fun SeekbarWithTimers(
             readAheadValue = readAheadValue,
             chapters = chapters,
             bookmarks = bookmarks,
+            loopStart = effectiveLoopStart,
+            loopEnd = effectiveLoopEnd,
             isPaused = paused,
             isScrubbing = isUserInteracting,
             useWavySeekbar = false,
@@ -426,8 +439,8 @@ fun SeekbarWithTimers(
             onSeek = handleSeek,
             onSeekFinished = handleSeekFinished,
             onFineScrubStateChange = handleFineScrub,
-            loopStart = loopStart,
-            loopEnd = loopEnd,
+            loopStart = effectiveLoopStart,
+            loopEnd = effectiveLoopEnd,
           )
         }
 
@@ -849,37 +862,67 @@ private fun SquigglySeekbar(
     }
 
     // A-B Loop Indicators for SquigglySeekbar
-    if (loopStart != null || loopEnd != null) {
-      val loopColor = Color(0xFFFFB300)
-      val markerWidth = 2.dp.toPx()
+    if ((loopStart != null || loopEnd != null) && duration > 0f) {
+      val bothSet = loopStart != null && loopEnd != null
+      val loopColor = if (bothSet) Color(0xFFFFB300) else Color(0xFF38BDF8)
+      val markerWidth = 2.5.dp.toPx()
+      val bandHalf = (lineAmplitude + strokeWidth).coerceAtLeast(6.dp.toPx())
 
-      if (loopStart != null && duration > 0f) {
+      if (bothSet) {
+        val minPx = (minOf(loopStart!!, loopEnd!!) / duration).coerceIn(0f, 1f) * totalWidth
+        val maxPx = (maxOf(loopStart, loopEnd) / duration).coerceIn(0f, 1f) * totalWidth
+        drawRect(
+          color = loopColor.copy(alpha = 0.28f),
+          topLeft = Offset(minPx, centerY - bandHalf),
+          size = Size((maxPx - minPx).coerceAtLeast(2f), bandHalf * 2f),
+        )
+      }
+      if (loopStart != null) {
         val startPx = (loopStart / duration).coerceIn(0f, 1f) * totalWidth
         drawLine(
           color = loopColor,
-          start = Offset(startPx, centerY - lineAmplitude - strokeWidth),
-          end = Offset(startPx, centerY + lineAmplitude + strokeWidth),
+          start = Offset(startPx, centerY - bandHalf),
+          end = Offset(startPx, centerY + bandHalf),
           strokeWidth = markerWidth,
+          cap = StrokeCap.Round,
         )
       }
-
-      if (loopEnd != null && duration > 0f) {
+      if (loopEnd != null) {
         val endPx = (loopEnd / duration).coerceIn(0f, 1f) * totalWidth
         drawLine(
           color = loopColor,
-          start = Offset(endPx, centerY - lineAmplitude - strokeWidth),
-          end = Offset(endPx, centerY + lineAmplitude + strokeWidth),
+          start = Offset(endPx, centerY - bandHalf),
+          end = Offset(endPx, centerY + bandHalf),
           strokeWidth = markerWidth,
+          cap = StrokeCap.Round,
         )
       }
+    }
 
-      if (loopStart != null && loopEnd != null && duration > 0f) {
-        val minPx = (minOf(loopStart, loopEnd) / duration).coerceIn(0f, 1f) * totalWidth
-        val maxPx = (maxOf(loopStart, loopEnd) / duration).coerceIn(0f, 1f) * totalWidth
-        drawRect(
-          color = loopColor.copy(alpha = 0.2f),
-          topLeft = Offset(minPx, centerY - lineAmplitude - strokeWidth),
-          size = Size(maxPx - minPx, (lineAmplitude + strokeWidth) * 2),
+    // Glowing golden ticks for Kang multi-highlight bookmarks
+    if (currentBookmarks.isNotEmpty() && duration > 0f) {
+      val highlightGold = Color(0xFFFFCA28)
+      val tickHalf = (lineAmplitude + strokeWidth * 0.9f).coerceAtLeast(6.dp.toPx())
+      val haloRadius = 4.5.dp.toPx()
+      val pipRadius = 2.3.dp.toPx()
+      currentBookmarks.forEach { mark ->
+        val x = (mark.start / duration).coerceIn(0f, 1f) * totalWidth
+        drawLine(
+          color = highlightGold.copy(alpha = 0.85f),
+          start = Offset(x, centerY - tickHalf),
+          end = Offset(x, centerY + tickHalf),
+          strokeWidth = 2.dp.toPx(),
+          cap = StrokeCap.Round,
+        )
+        drawCircle(
+          color = highlightGold.copy(alpha = 0.34f),
+          radius = haloRadius,
+          center = Offset(x, centerY),
+        )
+        drawCircle(
+          color = Color.White,
+          radius = pipRadius * 0.7f,
+          center = Offset(x, centerY),
         )
       }
     }
@@ -1203,43 +1246,57 @@ fun StandardSeekbar(
                          drawRangeWithGaps(0f, playedPx, allGaps, primaryColor)
                      }
 
-                     // 3. A-B Loop Indicators
-                     if (loopStart != null || loopEnd != null) {
-                         val loopColor = Color(0xFFFFB300) // Amber/Gold color for loop
-                         val markerWidth = 2.dp.toPx()
-                         
-                         // Draw loop start marker
+                     // 4. A-B Loop Indicators
+                     if ((loopStart != null || loopEnd != null) && duration > 0f) {
+                         val bothSet = loopStart != null && loopEnd != null
+                         val loopColor = if (bothSet) Color(0xFFFFB300) else Color(0xFF38BDF8)
+                         val markerWidth = 2.5.dp.toPx()
+
+                         if (bothSet) {
+                             val minPx = (minOf(loopStart!!, loopEnd!!) / duration).coerceIn(0f, 1f) * size.width
+                             val maxPx = (maxOf(loopStart, loopEnd) / duration).coerceIn(0f, 1f) * size.width
+                             drawRect(
+                                 color = loopColor.copy(alpha = 0.34f),
+                                 topLeft = Offset(minPx, 0f),
+                                 size = Size((maxPx - minPx).coerceAtLeast(2f), size.height),
+                             )
+                         }
                          if (loopStart != null) {
                              val startPx = (loopStart / duration).coerceIn(0f, 1f) * size.width
                              drawLine(
                                  color = loopColor,
                                  start = Offset(startPx, 0f),
                                  end = Offset(startPx, size.height),
-                                 strokeWidth = markerWidth
+                                 strokeWidth = markerWidth,
                              )
                          }
- 
-                         // Draw loop end marker
                          if (loopEnd != null) {
                              val endPx = (loopEnd / duration).coerceIn(0f, 1f) * size.width
                              drawLine(
                                  color = loopColor,
                                  start = Offset(endPx, 0f),
                                  end = Offset(endPx, size.height),
-                                 strokeWidth = markerWidth
+                                 strokeWidth = markerWidth,
                              )
                          }
- 
-                         // Draw connected segment if both are set
-                         if (loopStart != null && loopEnd != null) {
-                             val minPx = (minOf(loopStart, loopEnd) / duration).coerceIn(0f, 1f) * size.width
-                             val maxPx = (maxOf(loopStart, loopEnd) / duration).coerceIn(0f, 1f) * size.width
-                             
-                             // Draw a semi-transparent overlay between A and B
-                             drawRect(
-                                 color = loopColor.copy(alpha = 0.3f),
-                                 topLeft = Offset(minPx, 0f),
-                                 size = Size(maxPx - minPx, size.height)
+                     }
+
+                     // 5. Glowing golden highlight bookmark markers
+                     if (currentBookmarks.isNotEmpty() && duration > 0f) {
+                         val highlightGold = Color(0xFFFFCA28)
+                         val tickWidth = 2.2.dp.toPx()
+                         currentBookmarks.forEach { mark ->
+                             val x = (mark.start / duration).coerceIn(0f, 1f) * size.width
+                             drawLine(
+                                 color = highlightGold,
+                                 start = Offset(x, 0f),
+                                 end = Offset(x, size.height),
+                                 strokeWidth = tickWidth,
+                             )
+                             drawCircle(
+                                 color = Color.White,
+                                 radius = (size.height * 0.24f).coerceAtLeast(1.8.dp.toPx()),
+                                 center = Offset(x, size.height / 2f),
                              )
                          }
                      }

@@ -121,4 +121,66 @@ class FlightSessionTest {
     assertEquals(2, FlightRecording.parseDailyQuota("2027-01-01:2", "2027-01-01"))
     assertEquals(0, FlightRecording.parseDailyQuota("2027-01-01:2", "2027-01-02"))
   }
+
+  @Test
+  fun pauseAndResumeExcludeIdlePauseTimeFromElapsedDuration() {
+    val session = FlightSession("rec-pause", startedAt = 100_000L, elapsedStart = 1_000L)
+    val video = WatchedVideo("kang-smb://1/a.mp4", "a.mp4")
+    session.updatePlayback(video, 1_000L, 0L)
+    session.updatePlayback(video, 11_000L, 10_000L)
+    // Pause at t=11_000 -> elapsed is 10_000ms
+    session.pause(11_000L)
+    assertTrue(session.isManuallyPaused)
+    assertEquals(10_000L, session.elapsed(311_000L))
+
+    // Resume after 5 minutes AFK -> effective elapsed stays 10_000ms and resumes ticking cleanly
+    assertTrue(session.resume(311_000L))
+    assertFalse(session.isManuallyPaused)
+    assertEquals(10_000L, session.elapsed(311_000L))
+    assertEquals(15_000L, session.elapsed(316_000L))
+    assertEquals(301_000L, session.effectiveElapsedStart)
+
+    // First tap while paused arms confirm without immediately finalizing
+    session.pause(316_000L)
+    assertFalse(session.requestFinish(317_000L))
+    assertTrue(session.requestFinish(318_000L))
+    assertTrue(session.isFinalized)
+    assertEquals(15_000L, session.elapsed(400_000L))
+  }
+
+  @Test
+  fun lightweightDraftRoundTripsWithinTinyFootprintAndExpiresAfterSixHours() {
+    val draft = ActiveFlightDraft(
+      id = "flight-123",
+      startedAt = 1_700_000_000_000L,
+      savedAt = 1_700_000_600_000L,
+      elapsedMs = 600_000L,
+      lastUri = "kang-smb://1/Media/Clip.mp4",
+      lastName = "Clip.mp4",
+      lastPosMs = 95_000L,
+    )
+    val encoded = FlightRecording.encodeDraft(draft)
+    assertTrue("Draft JSON should remain tiny (<300 bytes), was ${encoded.length}", encoded.toByteArray().size < 300)
+    val decoded = FlightRecording.decodeDraft(encoded)
+    assertEquals(draft, decoded)
+
+    assertTrue(FlightRecording.isDraftRecoverable(draft, draft.savedAt + 60_000L))
+    assertFalse(FlightRecording.isDraftRecoverable(draft, draft.savedAt + FlightRecording.MAX_DRAFT_AGE_MS + 1L))
+  }
+
+  @Test
+  fun computesMonthlyRhythmDashboardStatsAccurately() {
+    val now = 1_798_800_000_000L // fixed timestamp
+    val oneDay = 24L * 60L * 60L * 1000L
+    val records = listOf(
+      FlightRecord("r1", now - 600_000L, now - 10_000L, 600_000L),
+      FlightRecord("r2", now - oneDay - 900_000L, now - oneDay, 900_000L),
+      FlightRecord("r3", now - 40L * oneDay, now - 40L * oneDay + 300_000L, 300_000L),
+    )
+    val stats = computeFlightRhythmStats(records, nowMs = now)
+    assertEquals(0, stats.daysSinceLast)
+    assertEquals(750_000L, stats.avg30DayDurationMs)
+    assertTrue(stats.monthCount >= 1)
+    assertTrue(stats.activeDaysInCurrentMonth.isNotEmpty())
+  }
 }

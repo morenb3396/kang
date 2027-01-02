@@ -611,6 +611,7 @@ fun RenderPlayerButton(
             buttonSize = buttonSize,
             onSeekToExact = { seconds -> viewModel.seekToExact(seconds) },
           )
+          xyz.mpv.rex.kang.player.PlayerAbLoopButton(buttonSize = buttonSize)
           SmbFavoriteButton(buttonSize = buttonSize)
           ControlsButton(
             Icons.Default.MoreVert,

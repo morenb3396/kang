@@ -97,27 +97,11 @@ object PlayerPreferencesScreen : Screen {
             val autoplayOnOpen by preferences.autoplayOnOpen.collectAsState()
             val playlistMode by preferences.playlistMode.collectAsState()
             val rememberBrightness by preferences.rememberBrightness.collectAsState()
-            val autoPiPOnNavigation by preferences.autoPiPOnNavigation.collectAsState()
-            val pipOnHome by preferences.pipOnHome.collectAsState()
             val keepScreenOnWhenPaused by preferences.keepScreenOnWhenPaused.collectAsState()
 
             GroupedListColumn {
               GroupedPreferenceCard(
                 position = GroupPosition.FIRST,
-                highlightKey = listOf(R.string.pref_player, R.string.pref_player_orientation),
-              ) {
-                ListItem(
-                  headlineContent = { Text(stringResource(R.string.pref_player_orientation)) },
-                  supportingContent = { Text("打开视频时默认竖屏，播放中可手动旋转。") },
-                  colors = androidx.compose.material3.ListItemDefaults.colors(
-                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
-                  ),
-                )
-              }
-
-              GroupedPreferenceCard(
-                position = GroupPosition.MIDDLE,
                 highlightKey = R.string.pref_player_default_aspect_ratio,
               ) {
                 ListPreference(
@@ -262,47 +246,6 @@ object PlayerPreferencesScreen : Screen {
                   value = rememberBrightness,
                   onValueChange = preferences.rememberBrightness::set,
                   title = { Text(text = stringResource(R.string.pref_player_remember_brightness)) },
-                )
-              }
-
-              GroupedPreferenceCard(
-                position = GroupPosition.MIDDLE,
-                highlightKey = listOf(R.string.pref_player_auto_pip, R.string.pref_auto_pip_title),
-              ) {
-                SwitchPreference(
-                  value = autoPiPOnNavigation,
-                  onValueChange = preferences.autoPiPOnNavigation::set,
-                  title = { Text(stringResource(R.string.pref_player_auto_pip)) },
-                  summary = {
-                    Text(
-                      text = stringResource(R.string.pref_player_auto_pip_summary),
-                      color = MaterialTheme.colorScheme.outline,
-                    )
-                  },
-                )
-              }
-              GroupedPreferenceCard(
-                position = GroupPosition.MIDDLE,
-                highlightKey = R.string.pref_player_pip_on_home,
-              ) {
-                SwitchPreference(
-                  value = pipOnHome,
-                  onValueChange = preferences.pipOnHome::set,
-                  enabled = autoPiPOnNavigation,
-                  title = { Text(stringResource(R.string.pref_player_pip_on_home)) },
-                  titleStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = MaterialTheme.colorScheme.onSurface.copy(
-                      alpha = if (autoPiPOnNavigation) 1f else 0.38f,
-                    ),
-                  ),
-                  summary = {
-                    Text(
-                      text = stringResource(R.string.pref_player_pip_on_home_summary),
-                      color = MaterialTheme.colorScheme.outline.copy(
-                        alpha = if (autoPiPOnNavigation) 1f else 0.38f,
-                      ),
-                    )
-                  },
                 )
               }
 

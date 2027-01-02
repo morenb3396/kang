@@ -219,6 +219,11 @@ fun GestureHandler(
 
   /** The tap viewport is only known inside the pointerInput scope; the config lambda reads it lazily. */
   var tapViewportSize by remember { mutableStateOf(androidx.compose.ui.geometry.Size.Zero) }
+  var lastCenterTapUpMs by remember { mutableStateOf(0L) }
+  var lastCenterTapX by remember { mutableStateOf(0f) }
+  var lastCenterTapY by remember { mutableStateOf(0f) }
+  var isCenterSecondTapHold by remember { mutableStateOf(false) }
+  var isOneHandZooming by remember { mutableStateOf(false) }
 
   // Live player state for the tap engine, read at call time. The pointerInput coroutines started
   // long ago with captured lambdas, but these delegates and the lambda body are recreated on each
@@ -262,7 +267,16 @@ fun GestureHandler(
           when (region) {
             TapRegion.Left -> viewModel.handleLeftDoubleTap()
             TapRegion.Right -> viewModel.handleRightDoubleTap()
-            TapRegion.Center -> viewModel.handleCenterDoubleTap()
+            TapRegion.Center -> {
+              val currentZoomLevel = runCatching { MPVLib.getPropertyDouble("video-zoom")?.toFloat() ?: 0f }.getOrDefault(0f)
+              if (currentZoomLevel > 0.02f) {
+                viewModel.setVideoZoom(0f)
+                viewModel.setVideoPan(0f, 0f)
+                viewModel.playerUpdate.update { PlayerUpdates.ShowText("已还原 1.0x") }
+              } else {
+                viewModel.handleCenterDoubleTap()
+              }
+            }
           }
         }
       },
@@ -345,6 +359,14 @@ fun GestureHandler(
           val downPosition = down.position
           // Call-time stamp on the monotonic clock, matching the tick loop above.
           val tapDownTime = SystemClock.uptimeMillis()
+          val isInCenterZone = size.width > 0 && downPosition.x in (size.width * 0.28f)..(size.width * 0.72f)
+          val maxSecondTapDistPx = 120.dp.toPx()
+          val isPotentialOneHandZoom = isInCenterZone &&
+            (tapDownTime - lastCenterTapUpMs) in 1L..360L &&
+            hypot(downPosition.x - lastCenterTapX, downPosition.y - lastCenterTapY) <= maxSecondTapDistPx
+          if (isPotentialOneHandZoom) {
+            isCenterSecondTapHold = true
+          }
 
           // DOWN only classifies: whether this is a first tap, the second of a double, a seek
           // continuation or a swallowed extra tap. Nothing is committed until the lift.
@@ -360,39 +382,83 @@ fun GestureHandler(
           // there is no per-gesture rollback call to forget.
           var clean = true
           var released = false
+          var oneHandZoomActive = false
+          var zoomStartLevel = 0f
+          var zoomAnchorY = downPosition.y
           val slop = viewConfiguration.touchSlop
 
-          while (true) {
-            val event = awaitPointerEvent()
-            val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+          try {
+            while (true) {
+              val event = awaitPointerEvent()
+              val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
 
-            // A second finger means this was never a tap.
-            if (event.changes.count { it.pressed } > 1) clean = false
+              // A second finger means this was never a tap.
+              if (event.changes.count { it.pressed } > 1) {
+                clean = false
+                if (oneHandZoomActive) break
+              }
 
-            // The touch started on the subtitle and has now become a real drag/pinch: this gesture
-            // belongs to the subtitle recognizer. The lift itself is still seen below.
-            if (subtitleGate.isActive) {
-              clean = false
-              break
+              // The touch started on the subtitle and has now become a real drag/pinch: this gesture
+              // belongs to the subtitle recognizer. The lift itself is still seen below.
+              if (subtitleGate.isActive) {
+                clean = false
+                break
+              }
+
+              if (isPotentialOneHandZoom && !oneHandZoomActive && pointer.pressed) {
+                val dy = abs(pointer.position.y - downPosition.y)
+                if (dy > slop) {
+                  oneHandZoomActive = true
+                  isOneHandZooming = true
+                  clean = false
+                  zoomAnchorY = pointer.position.y
+                  zoomStartLevel = runCatching { MPVLib.getPropertyDouble("video-zoom")?.toFloat() ?: 0f }.getOrDefault(0f)
+                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  viewModel.playerUpdate.update { PlayerUpdates.VideoZoom }
+                }
+              }
+
+              if (oneHandZoomActive && pointer.pressed) {
+                val dragY = pointer.position.y - zoomAnchorY
+                val span = (size.height.coerceAtLeast(400).toFloat() * 0.45f)
+                val targetZoom = (zoomStartLevel + (dragY / span) * 2.2f).coerceIn(0f, 2.2f)
+                viewModel.setVideoZoom(targetZoom)
+                if (targetZoom <= 0.01f) {
+                  viewModel.setVideoPan(0f, 0f)
+                }
+                viewModel.playerUpdate.update { PlayerUpdates.VideoZoom }
+                pointer.consume()
+              } else if (hypot(pointer.position.x - downPosition.x, pointer.position.y - downPosition.y) > slop) {
+                clean = false
+              }
+
+              if (!pointer.pressed) {
+                released = true
+                break
+              }
             }
-
-            if (hypot(pointer.position.x - downPosition.x, pointer.position.y - downPosition.y) > slop) {
-              clean = false
-            }
-
-            if (!pointer.pressed) {
-              released = true
-              break
-            }
+          } finally {
+            isCenterSecondTapHold = false
+            isOneHandZooming = false
           }
 
           val liftTime = SystemClock.uptimeMillis()
+          val wasCleanTap = clean && released && !oneHandZoomActive && liftTime - tapDownTime < LongPressDelayMs
+          if (wasCleanTap && isInCenterZone) {
+            if (isPotentialOneHandZoom) {
+              lastCenterTapUpMs = 0L
+            } else {
+              lastCenterTapUpMs = liftTime
+              lastCenterTapX = downPosition.x
+              lastCenterTapY = downPosition.y
+            }
+          }
           // Duration is checked here, not in the loop: a still hold emits no events at all, so a
           // loop-local timer would never get the chance to fire.
           tapChromeEngine.up(
             time = liftTime,
             env = tapEnvNow(),
-            cleanTap = clean && released && liftTime - tapDownTime < LongPressDelayMs,
+            cleanTap = wasCleanTap,
           )
         }
       }
@@ -424,7 +490,7 @@ fun GestureHandler(
           var longPressTriggered = false
           var longPressJob = coroutineScope.launch {
             delay(LongPressDelayMs)
-            if (!longPressTriggered && paused == false) {
+            if (!longPressTriggered && !isCenterSecondTapHold && !isOneHandZooming && paused == false) {
               val distance = sqrt(
                 (down.position.x - startPosition.x) * (down.position.x - startPosition.x) +
                 (down.position.y - startPosition.y) * (down.position.y - startPosition.y)
@@ -479,8 +545,12 @@ fun GestureHandler(
             val pointerCount = event.changes.count { it.pressed }
 
             if (pointerCount == 1) {
+              if (isOneHandZooming) {
+                longPressJob.cancel()
+                continue
+              }
               event.changes.forEach { change ->
-                if (change.pressed) {
+                if (change.pressed && !change.isConsumed) {
                   val currentPosition = change.position
                   val deltaX = currentPosition.x - startPosition.x
                   val deltaY = currentPosition.y - startPosition.y
@@ -510,7 +580,9 @@ fun GestureHandler(
                         dynamicSpeedStartValue = MPVLib.getPropertyFloat("speed") ?: lastAppliedSpeed
                       }
                       "vertical" -> {
-                        if ((brightnessGesture || volumeGesture) && !isLongPressing) {
+                        val zoomedNow = runCatching { (MPVLib.getPropertyDouble("video-zoom")?.toFloat() ?: 0f) > 0.02f }.getOrDefault(false)
+                        val inZoomPanCenter = zoomedNow && startPosition.x in (size.width * 0.22f)..(size.width * 0.78f)
+                        if ((brightnessGesture || volumeGesture) && !isLongPressing && !isOneHandZooming && !inZoomPanCenter) {
                           // Exclude system gestures from edges for volume and brightness adjustments
                           val edgeExcludePx = 24.dp.toPx()
                           val isNearEdge = startPosition.x < edgeExcludePx ||
@@ -858,9 +930,9 @@ fun GestureHandler(
           } while (event.changes.any { it.pressed })
         }
       }
-      // Single-finger pan (only when Pan & Zoom enabled and zoomed in)
-      .pointerInput(panAndZoomEnabled, pinchToZoomGesture, areControlsLocked, isVerticalGestureActive, advancedZoomEnabled) {
-        if (!panAndZoomEnabled || !pinchToZoomGesture || areControlsLocked || isVerticalGestureActive || advancedZoomEnabled) return@pointerInput
+      // Single-finger pan when zoomed in (always available for one-handed close-up inspection)
+      .pointerInput(areControlsLocked, isVerticalGestureActive, advancedZoomEnabled) {
+        if (areControlsLocked || isVerticalGestureActive || advancedZoomEnabled) return@pointerInput
 
         awaitEachGesture {
           val down = awaitFirstDown(requireUnconsumed = false)
@@ -886,7 +958,7 @@ fun GestureHandler(
             if (pressed.size == 1) {
               val change = pressed[0]
 
-              if (viewModel.isVerticalGestureActive.value || viewModel.isGestureSeeking.value) {
+              if (viewModel.isVerticalGestureActive.value || viewModel.isGestureSeeking.value || isOneHandZooming) {
                 continue
               }
 
@@ -897,25 +969,27 @@ fun GestureHandler(
 
               val pos = change.position
 
-              // Activate after 20px drag threshold
+              // Activate after 18px drag threshold only when video is zoomed in (> 1.0x)
               if (!panning) {
                 val dx = pos.x - startX
                 val dy = pos.y - startY
-                // If it's a horizontal seek gesture, let horizontal swipe-to-seek block handle it instead
-                val isHorizontalSeek = horizontalSwipeToSeek && (abs(dx) > abs(dy) * 1.2f)
-                if (isHorizontalSeek) {
-                  continue
-                }
-
                 val d = sqrt(dx * dx + dy * dy)
-                if (d > 20f) { panning = true; prevX = pos.x; prevY = pos.y }
+                if (d > 18f) {
+                  val currentZoom = runCatching { MPVLib.getPropertyDouble("video-zoom")?.toFloat() ?: 0f }.getOrDefault(0f)
+                  if (currentZoom <= 0.02f) {
+                    continue
+                  }
+                  zoom = currentZoom
+                  panning = true
+                  prevX = pos.x
+                  prevY = pos.y
+                }
               }
 
               if (panning) {
                 if (!stateReady) {
                   // One-time JNI reads for the whole gesture.
-                  zoom = MPVLib.getPropertyDouble("video-zoom")?.toFloat() ?: 0f
-                  if (zoom <= 0f) { continue }
+                  if (zoom <= 0.02f) { continue }
                   localPanX = MPVLib.getPropertyDouble("video-pan-x")?.toFloat() ?: 0f
                   localPanY = MPVLib.getPropertyDouble("video-pan-y")?.toFloat() ?: 0f
                   val sw = size.width.toFloat()
@@ -973,8 +1047,11 @@ fun GestureHandler(
             val pointerCount = event.changes.count { it.pressed }
 
             if (pointerCount == 1) {
+              if (isOneHandZooming) continue
               event.changes.forEach { change ->
-                if (change.pressed) {
+                if (change.pressed && !change.isConsumed) {
+                  val zoomedNow = runCatching { (MPVLib.getPropertyDouble("video-zoom")?.toFloat() ?: 0f) > 0.02f }.getOrDefault(false)
+                  if (zoomedNow && gestureType == null) return@forEach
                   val currentPosition = change.position
                   val deltaX = currentPosition.x - startPosition.x
                   val deltaY = currentPosition.y - startPosition.y

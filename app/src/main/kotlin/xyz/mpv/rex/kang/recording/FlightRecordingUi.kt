@@ -29,9 +29,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -53,7 +56,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Flight
@@ -133,10 +139,12 @@ import xyz.mpv.rex.kang.catalog.MemoryThumbnailLoader
 import xyz.mpv.rex.kang.catalog.ProvideActiveThumbnailPage
 import xyz.mpv.rex.kang.catalog.loadSmbImageBitmap
 import xyz.mpv.rex.kang.catalog.rememberIsActiveThumbnailPage
+import xyz.mpv.rex.kang.catalog.shortsFavorites
 import xyz.mpv.rex.kang.ui.KangImageItem
 import xyz.mpv.rex.kang.ui.openImageDeck
 import xyz.mpv.rex.kang.ui.openRecentMedia
 import xyz.mpv.rex.preferences.PrivacyPreferences
+import xyz.mpv.rex.preferences.preference.PreferenceStore
 import xyz.mpv.rex.preferences.preference.collectAsState
 import xyz.mpv.rex.presentation.Screen
 import xyz.mpv.rex.repository.NetworkRepository
@@ -145,18 +153,24 @@ import xyz.mpv.rex.ui.utils.navigateBack
 import xyz.mpv.rex.utils.media.MediaUtils
 import java.io.File
 import java.text.DateFormat
+import java.util.Calendar
 import java.util.Date
 
-private enum class FlightHeroVisual { Idle, Running, Confirming, Saving, Failed, Landed }
+private val FLIGHT_PAUSED_AMBER = Color(0xFFF59E0B)
 
+private enum class FlightHeroVisual { Idle, Running, Paused, Confirming, Saving, Failed, Landed }
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
   val recording = koinInject<FlightRecording>()
   val keepHistory by koinInject<PrivacyPreferences>().keepHistory.collectAsState()
   val clock by recording.clock.collectAsState()
   val haptic = LocalHapticFeedback.current
+  val context = LocalContext.current
   val ready = keepHistory && clock == null
   val active = clock != null
+  val isPaused = clock?.isPaused == true
   val saving = clock?.saving == true
   val saveFailed = clock?.saveFailed == true
 
@@ -196,7 +210,7 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
   var now by remember(clock?.elapsedStart) { mutableStateOf(SystemClock.elapsedRealtime()) }
   LaunchedEffect(clock?.elapsedStart, clock?.pausedMs, clock?.confirmUntil) {
     val activeClock = clock ?: return@LaunchedEffect
-    while (activeClock.pausedMs == null) {
+    while (activeClock.pausedMs == null || activeClock.confirmUntil != null) {
       now = SystemClock.elapsedRealtime()
       delay(if (activeClock.confirmUntil != null) 40L else 200L)
     }
@@ -210,6 +224,7 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
     saving -> FlightHeroVisual.Saving
     saveFailed -> FlightHeroVisual.Failed
     confirmRemaining != null -> FlightHeroVisual.Confirming
+    active && isPaused -> FlightHeroVisual.Paused
     active -> FlightHeroVisual.Running
     justLanded -> FlightHeroVisual.Landed
     else -> FlightHeroVisual.Idle
@@ -259,6 +274,7 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
   val badgeContainer by animateColorAsState(
     targetValue = when (heroVisual) {
       FlightHeroVisual.Confirming -> MaterialTheme.colorScheme.tertiary
+      FlightHeroVisual.Paused -> FLIGHT_PAUSED_AMBER
       FlightHeroVisual.Failed -> MaterialTheme.colorScheme.error
       FlightHeroVisual.Running, FlightHeroVisual.Saving, FlightHeroVisual.Landed -> MaterialTheme.colorScheme.primary
       FlightHeroVisual.Idle -> MaterialTheme.colorScheme.primaryContainer
@@ -269,6 +285,7 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
   val badgeTint by animateColorAsState(
     targetValue = when (heroVisual) {
       FlightHeroVisual.Confirming -> MaterialTheme.colorScheme.onTertiary
+      FlightHeroVisual.Paused -> Color.Black
       FlightHeroVisual.Failed -> MaterialTheme.colorScheme.onError
       FlightHeroVisual.Running, FlightHeroVisual.Saving, FlightHeroVisual.Landed -> MaterialTheme.colorScheme.onPrimary
       FlightHeroVisual.Idle -> MaterialTheme.colorScheme.onPrimaryContainer
@@ -279,6 +296,7 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
   val accentColor by animateColorAsState(
     targetValue = when (heroVisual) {
       FlightHeroVisual.Confirming -> MaterialTheme.colorScheme.tertiary
+      FlightHeroVisual.Paused -> FLIGHT_PAUSED_AMBER
       FlightHeroVisual.Failed -> MaterialTheme.colorScheme.error
       else -> MaterialTheme.colorScheme.primary
     },
@@ -308,24 +326,32 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
         Modifier
           .fillMaxWidth()
           .heightIn(min = 96.dp)
-          .clickable(
+          .combinedClickable(
             enabled = clickableEnabled,
             interactionSource = cardInteraction,
             indication = null,
             role = Role.Button,
-          ) {
-            if (ready) {
-              justLanded = false
-              haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-              launchTrigger++
-              recording.start()
-            } else if (active && !saving) {
-              haptic.performHapticFeedback(
-                if (heroVisual == FlightHeroVisual.Confirming) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
-              )
-              recording.tapClock()
-            }
-          }
+            onClick = {
+              if (ready) {
+                justLanded = false
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                launchTrigger++
+                recording.start()
+              } else if (active && !saving) {
+                haptic.performHapticFeedback(
+                  if (heroVisual == FlightHeroVisual.Confirming) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
+                )
+                recording.tapClock()
+              }
+            },
+            onLongClick = {
+              if (active && !saving && !saveFailed) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                val nowPaused = recording.togglePause()
+                Toast.makeText(context, if (nowPaused) "已暂停飞行计时" else "已继续飞行计时", Toast.LENGTH_SHORT).show()
+              }
+            },
+          )
           .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -477,6 +503,9 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
                 FlightHeroVisual.Failed -> {
                   Icon(Icons.Default.Refresh, contentDescription = null, tint = badgeTint, modifier = Modifier.size(24.dp))
                 }
+                FlightHeroVisual.Paused -> {
+                  Icon(Icons.Default.Pause, contentDescription = null, tint = badgeTint, modifier = Modifier.size(25.dp))
+                }
                 FlightHeroVisual.Confirming, FlightHeroVisual.Landed -> {
                   Icon(Icons.Default.Check, contentDescription = null, tint = badgeTint, modifier = Modifier.size(26.dp))
                 }
@@ -547,6 +576,36 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
               }
             }
 
+            FlightHeroVisual.Paused -> {
+              Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                  Text(
+                    if (clock?.restoredFromCrash == true) "已恢复(暂停)" else "已暂停",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    maxLines = 1,
+                  )
+                  Text(
+                    flightTime(elapsed),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                  )
+                }
+                Text(
+                  "长按继续 · 连点两次结束",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                )
+              }
+            }
+
             FlightHeroVisual.Running -> {
               Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(
@@ -574,7 +633,7 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
                   )
                 }
                 Text(
-                  "连点两次结束",
+                  "长按暂停 · 连点两次结束",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   maxLines = 1,
@@ -682,8 +741,9 @@ internal fun FlightHomeActions(onOpenRecords: () -> Unit) {
   }
 }
 
-private enum class FlightClockVisual { IdleFolded, IdleExpanded, Folded, Expanded, Confirming, Saving, Failed }
+private enum class FlightClockVisual { IdleFolded, IdleExpanded, Folded, Expanded, Paused, Confirming, Saving, Failed }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FlightClockOverlay(
   visible: Boolean = true,
@@ -694,10 +754,24 @@ internal fun FlightClockOverlay(
   val clock by recording.clock.collectAsState()
   val reminder by recording.reminder.collectAsState()
   val context = LocalContext.current
+  var finishedBanner by remember { mutableStateOf<FlightFinishedSummary?>(null) }
 
   LaunchedEffect(recording) {
     recording.notices.collect { notice ->
       Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
+    }
+  }
+  LaunchedEffect(recording) {
+    recording.finishedEvents.collect { summary ->
+      if (summary.saved) {
+        finishedBanner = summary
+      }
+    }
+  }
+  LaunchedEffect(finishedBanner) {
+    if (finishedBanner != null) {
+      delay(2_400L)
+      finishedBanner = null
     }
   }
 
@@ -721,7 +795,7 @@ internal fun FlightClockOverlay(
   LaunchedEffect(clock?.elapsedStart, clock?.pausedMs, clock?.confirmUntil, activeVisible) {
     val activeClock = clock ?: return@LaunchedEffect
     if (!activeVisible) return@LaunchedEffect
-    while (activeClock.pausedMs == null) {
+    while (activeClock.pausedMs == null || activeClock.confirmUntil != null) {
       now = SystemClock.elapsedRealtime()
       delay(if (activeClock.confirmUntil != null) 40L else 200L)
     }
@@ -767,6 +841,7 @@ internal fun FlightClockOverlay(
     clock!!.saveFailed -> FlightClockVisual.Failed
     remaining != null -> FlightClockVisual.Confirming
     folded -> FlightClockVisual.Folded
+    clock!!.isPaused -> FlightClockVisual.Paused
     else -> FlightClockVisual.Expanded
   }
   val description = when (visualMode) {
@@ -776,7 +851,8 @@ internal fun FlightClockOverlay(
     FlightClockVisual.Failed -> "点击重试"
     FlightClockVisual.Confirming -> "再点结束"
     FlightClockVisual.Folded -> "展开计时"
-    FlightClockVisual.Expanded -> "飞行中 ${flightTime(elapsed)}"
+    FlightClockVisual.Paused -> "已暂停 ${flightTime(elapsed)}，长按继续"
+    FlightClockVisual.Expanded -> "飞行中 ${flightTime(elapsed)}，长按暂停"
   }
 
   val interactionSource = remember { MutableInteractionSource() }
@@ -814,7 +890,7 @@ internal fun FlightClockOverlay(
   val targetBoxWidthDp = when (visualMode) {
     FlightClockVisual.IdleFolded, FlightClockVisual.Folded -> 48.dp
     FlightClockVisual.IdleExpanded -> 62.dp
-    FlightClockVisual.Expanded -> 66.dp
+    FlightClockVisual.Expanded, FlightClockVisual.Paused -> 66.dp
     FlightClockVisual.Confirming -> 68.dp
     FlightClockVisual.Saving, FlightClockVisual.Failed -> 62.dp
   }
@@ -915,12 +991,45 @@ internal fun FlightClockOverlay(
     val accentColor by animateColorAsState(
       targetValue = when (visualMode) {
         FlightClockVisual.Failed -> MaterialTheme.colorScheme.error
+        FlightClockVisual.Paused -> FLIGHT_PAUSED_AMBER
         FlightClockVisual.Confirming -> MaterialTheme.colorScheme.tertiary
+        FlightClockVisual.Folded -> if (clock?.isPaused == true) FLIGHT_PAUSED_AMBER else MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.primary
       },
       animationSpec = tween(220),
       label = "flightClockAccent",
     )
+
+    AnimatedVisibility(
+      visible = finishedBanner != null,
+      enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { -it / 2 },
+      exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { -it / 2 },
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .padding(top = 18.dp),
+    ) {
+      val summary = finishedBanner
+      if (summary != null) {
+        Box(
+          modifier = Modifier
+            .kangGlass(CircleShape, Color(0xFF14131D), darkSurface = true, emphasized = true, tier = KangGlassTier.Chrome)
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(Icons.Default.Check, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(16.dp))
+            Text(
+              text = "本次飞行 ${flightTime(summary.elapsedMs)} · 已保存",
+              color = Color.White,
+              style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      }
+    }
 
     AnimatedVisibility(
       visible = activeVisible,
@@ -976,41 +1085,51 @@ internal fun FlightClockOverlay(
               },
             )
           }
-          .clickable(
+          .combinedClickable(
             enabled = clock?.saving != true,
             interactionSource = interactionSource,
             indication = null,
             role = Role.Button,
             onClickLabel = description,
-          ) {
-            when (visualMode) {
-              FlightClockVisual.IdleFolded -> {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                expanded = true
-              }
-              FlightClockVisual.IdleExpanded -> {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                if (activeReminder != null) {
-                  recording.startFromReminder()
-                } else {
-                  recording.start()
+            onClick = {
+              when (visualMode) {
+                FlightClockVisual.IdleFolded -> {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  expanded = true
+                }
+                FlightClockVisual.IdleExpanded -> {
+                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                  if (activeReminder != null) {
+                    recording.startFromReminder()
+                  } else {
+                    recording.start()
+                  }
+                }
+                FlightClockVisual.Folded -> {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  expanded = true
+                }
+                FlightClockVisual.Confirming -> {
+                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                  recording.tapClock()
+                }
+                else -> {
+                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  recording.tapClock()
                 }
               }
-              FlightClockVisual.Folded -> {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                expanded = true
-              }
-              FlightClockVisual.Confirming -> {
+              interactedAt = SystemClock.elapsedRealtime()
+            },
+            onLongClick = {
+              if (!isDragging && clock != null && clock?.saving != true && clock?.saveFailed != true) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                recording.tapClock()
+                expanded = true
+                val nowPaused = recording.togglePause()
+                Toast.makeText(context, if (nowPaused) "已暂停飞行计时" else "已继续飞行计时", Toast.LENGTH_SHORT).show()
+                interactedAt = SystemClock.elapsedRealtime()
               }
-              else -> {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                recording.tapClock()
-              }
-            }
-            interactedAt = SystemClock.elapsedRealtime()
-          }
+            },
+          )
           .semantics { contentDescription = description },
       ) {
         if (visualMode == FlightClockVisual.Confirming) {
@@ -1178,6 +1297,42 @@ internal fun FlightClockOverlay(
                 }
               }
 
+              FlightClockVisual.Paused -> {
+                Column(
+                  Modifier.align(Alignment.Center),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                  ) {
+                    Icon(Icons.Default.Pause, contentDescription = null, tint = accentColor, modifier = Modifier.size(11.dp))
+                    Text(
+                      "已暂停",
+                      color = accentColor,
+                      fontSize = 10.sp,
+                      lineHeight = 12.sp,
+                      fontWeight = FontWeight.Bold,
+                      maxLines = 1,
+                      softWrap = false,
+                    )
+                  }
+                  Text(
+                    flightTime(elapsed),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                      fontSize = 11.sp,
+                      lineHeight = 13.sp,
+                      fontFeatureSettings = "tnum",
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                  )
+                }
+              }
+
               FlightClockVisual.Expanded -> {
                 Column(
                   Modifier.align(Alignment.Center),
@@ -1235,6 +1390,86 @@ internal object FlightRecordsRoute : Screen {
   }
 }
 
+internal data class FlightRhythmStats(
+  val monthCount: Int,
+  val daysSinceLast: Int?,
+  val avg30DayDurationMs: Long,
+  val activeDaysInCurrentMonth: Set<Int>,
+  val currentYear: Int,
+  val currentMonthOneBased: Int,
+  val firstDayOfWeekMondayZero: Int,
+  val daysInMonth: Int,
+)
+
+internal fun computeFlightRhythmStats(
+  records: List<FlightRecord>,
+  nowMs: Long = System.currentTimeMillis(),
+): FlightRhythmStats {
+  val nowCal = Calendar.getInstance().apply { timeInMillis = nowMs }
+  val curYear = nowCal.get(Calendar.YEAR)
+  val curMonth = nowCal.get(Calendar.MONTH)
+  val daysInMonth = nowCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+  val firstOfMonth = Calendar.getInstance().apply {
+    set(curYear, curMonth, 1, 0, 0, 0)
+    set(Calendar.MILLISECOND, 0)
+  }
+  val dow = firstOfMonth.get(Calendar.DAY_OF_WEEK) // Sun=1, Mon=2 .. Sat=7
+  val mondayOffset = (dow + 5) % 7
+
+  val activeDays = linkedSetOf<Int>()
+  var monthCount = 0
+  val thirtyDaysAgo = nowMs - 30L * 24L * 60L * 60L * 1000L
+  var last30Sum = 0L
+  var last30Count = 0
+  var latestFinishedAt = 0L
+  val cal = Calendar.getInstance()
+
+  for (record in records) {
+    val ts = record.finishedAt
+    if (ts > latestFinishedAt) latestFinishedAt = ts
+    if (ts in thirtyDaysAgo..nowMs) {
+      last30Sum += record.elapsedMs.coerceAtLeast(0L)
+      last30Count++
+    }
+    cal.timeInMillis = ts
+    if (cal.get(Calendar.YEAR) == curYear && cal.get(Calendar.MONTH) == curMonth) {
+      monthCount++
+      activeDays.add(cal.get(Calendar.DAY_OF_MONTH))
+    }
+  }
+
+  val daysSinceLast = if (latestFinishedAt > 0L) {
+    val startOfToday = Calendar.getInstance().apply {
+      timeInMillis = nowMs
+      set(Calendar.HOUR_OF_DAY, 0)
+      set(Calendar.MINUTE, 0)
+      set(Calendar.SECOND, 0)
+      set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val startOfLast = Calendar.getInstance().apply {
+      timeInMillis = latestFinishedAt
+      set(Calendar.HOUR_OF_DAY, 0)
+      set(Calendar.MINUTE, 0)
+      set(Calendar.SECOND, 0)
+      set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    ((startOfToday - startOfLast) / (24L * 60L * 60L * 1000L)).toInt().coerceAtLeast(0)
+  } else {
+    null
+  }
+
+  return FlightRhythmStats(
+    monthCount = monthCount,
+    daysSinceLast = daysSinceLast,
+    avg30DayDurationMs = if (last30Count > 0) last30Sum / last30Count else 0L,
+    activeDaysInCurrentMonth = activeDays,
+    currentYear = curYear,
+    currentMonthOneBased = curMonth + 1,
+    firstDayOfWeekMondayZero = mondayOffset,
+    daysInMonth = daysInMonth,
+  )
+}
+
 @Composable
 private fun FlightRecordsRouteBody() {
     val backStack = LocalBackStack.current
@@ -1243,6 +1478,18 @@ private fun FlightRecordsRouteBody() {
     val records by remember(dao, keepHistory) {
       if (keepHistory) dao.observeRecords() else flowOf(emptyList())
     }.collectAsState(initial = emptyList())
+    var selectedDayOfMonth by remember { mutableStateOf<Int?>(null) }
+    val stats = remember(records) { computeFlightRhythmStats(records.map { it.record }) }
+    val visibleRecords = remember(records, selectedDayOfMonth, stats.currentYear, stats.currentMonthOneBased) {
+      val day = selectedDayOfMonth ?: return@remember records
+      val cal = Calendar.getInstance()
+      records.filter { summary ->
+        cal.timeInMillis = summary.record.finishedAt
+        cal.get(Calendar.YEAR) == stats.currentYear &&
+          (cal.get(Calendar.MONTH) + 1) == stats.currentMonthOneBased &&
+          cal.get(Calendar.DAY_OF_MONTH) == day
+      }
+    }
     FlightRecordsScaffold("起飞记录") { padding ->
       if (!keepHistory || records.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -1250,7 +1497,37 @@ private fun FlightRecordsRouteBody() {
         }
       } else {
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-          items(records, key = { it.record.id }) { summary ->
+          item(key = "flight_rhythm_dashboard") {
+            FlightRhythmDashboardCard(
+              stats = stats,
+              selectedDay = selectedDayOfMonth,
+              onSelectDay = { day ->
+                selectedDayOfMonth = if (selectedDayOfMonth == day) null else day
+              },
+            )
+          }
+          if (selectedDayOfMonth != null) {
+            item(key = "flight_day_filter_bar") {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  "${stats.currentMonthOneBased}月${selectedDayOfMonth}日（${visibleRecords.size} 次）",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = MaterialTheme.colorScheme.primary,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                TextButton(onClick = { selectedDayOfMonth = null }) {
+                  Text("查看全部")
+                }
+              }
+            }
+          }
+          items(visibleRecords, key = { it.record.id }) { summary ->
             FlightGlass(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
               ListItem(
                 headlineContent = { Text(flightDate(summary.record.finishedAt)) },
@@ -1264,6 +1541,175 @@ private fun FlightRecordsRouteBody() {
         }
       }
     }
+}
+
+@Composable
+private fun FlightRhythmDashboardCard(
+  stats: FlightRhythmStats,
+  selectedDay: Int?,
+  onSelectDay: (Int) -> Unit,
+) {
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp, vertical = 8.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    // 3-metric Apple Health style rhythm summary card
+    FlightGlass(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), emphasized = true) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        FlightMetricColumn(
+          value = "${stats.monthCount}",
+          unit = "次",
+          label = "${stats.currentMonthOneBased}月累计",
+        )
+        FlightMetricColumn(
+          value = when (val d = stats.daysSinceLast) {
+            null -> "--"
+            0 -> "今天"
+            else -> "$d"
+          },
+          unit = if ((stats.daysSinceLast ?: 0) > 0) "天" else "",
+          label = "距上次",
+        )
+        FlightMetricColumn(
+          value = if (stats.avg30DayDurationMs > 0L) flightTime(stats.avg30DayDurationMs) else "--",
+          unit = "",
+          label = "近30天均长",
+        )
+      }
+    }
+
+    // 7-column current month dot calendar card
+    FlightGlass(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "${stats.currentYear}年${stats.currentMonthOneBased}月节奏",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text = "点日期可筛选",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        val weekLabels = listOf("一", "二", "三", "四", "五", "六", "日")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+          weekLabels.forEach { w ->
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+              Text(
+                text = w,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+        val totalSlots = stats.firstDayOfWeekMondayZero + stats.daysInMonth
+        val rows = (totalSlots + 6) / 7
+        for (r in 0 until rows) {
+          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            for (c in 0 until 7) {
+              val slot = r * 7 + c
+              val day = slot - stats.firstDayOfWeekMondayZero + 1
+              Box(
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 32.dp)
+                  .clip(CircleShape)
+                  .clickable(enabled = day in 1..stats.daysInMonth) { onSelectDay(day) },
+                contentAlignment = Alignment.Center,
+              ) {
+                if (day in 1..stats.daysInMonth) {
+                  val hasFlight = day in stats.activeDaysInCurrentMonth
+                  val isSelected = selectedDay == day
+                  Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                      modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(
+                          when {
+                            isSelected -> MaterialTheme.colorScheme.primary
+                            hasFlight -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                            else -> Color.Transparent
+                          },
+                        ),
+                      contentAlignment = Alignment.Center,
+                    ) {
+                      Text(
+                        text = "$day",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = if (hasFlight || isSelected) FontWeight.Bold else FontWeight.Normal,
+                        color = when {
+                          isSelected -> MaterialTheme.colorScheme.onPrimary
+                          hasFlight -> MaterialTheme.colorScheme.primary
+                          else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                        },
+                      )
+                    }
+                    Box(
+                      modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(
+                          if (hasFlight) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        ),
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FlightMetricColumn(value: String, unit: String, label: String) {
+  Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(
+        text = value,
+        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+      )
+      if (unit.isNotEmpty()) {
+        Text(
+          text = unit,
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+          modifier = Modifier.padding(bottom = 3.dp),
+        )
+      }
+    }
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
 }
 
 @Serializable
@@ -1283,6 +1729,9 @@ private fun FlightRecordRouteBody(id: String) {
     val database = koinInject<MpvExDatabase>()
     val network = koinInject<NetworkRepository>()
     val privacy = koinInject<PrivacyPreferences>()
+    val prefs = koinInject<PreferenceStore>()
+    val favoritesPref = remember(prefs) { prefs.shortsFavorites() }
+    val favorites by favoritesPref.collectAsState()
     val keepHistory by privacy.keepHistory.collectAsState()
     val scope = rememberCoroutineScope()
     val details by remember(id, database, keepHistory) {
@@ -1340,10 +1789,27 @@ private fun FlightRecordRouteBody(id: String) {
               MediaKinds.isImage(video.name) ||
                 SmbMediaReference.fromUri(Uri.parse(video.mediaUri))?.let { MediaKinds.isImage(it.path) } == true
             }
+            val isFav = video.mediaUri in favorites
             FlightGlass(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
               ListItem(
                 leadingContent = { FlightVideoThumbnail(video.mediaUri) },
                 headlineContent = { Text(video.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                trailingContent = {
+                  IconButton(
+                    onClick = {
+                      val current = favoritesPref.get()
+                      val added = video.mediaUri !in current
+                      favoritesPref.set(if (added) current + video.mediaUri else current - video.mediaUri)
+                      Toast.makeText(context, if (added) "已加入 Kang 收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
+                    },
+                  ) {
+                    Icon(
+                      imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                      contentDescription = if (isFav) "取消收藏" else "收藏",
+                      tint = if (isFav) Color(0xFFFF4D6D) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                },
                 supportingContent = {
                   Column {
                     Text(if (isImage) "浏览 ${flightTime(video.watchedMs)}" else "观看 ${flightTime(video.watchedMs)}")

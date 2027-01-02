@@ -1044,8 +1044,9 @@ class PlayerViewModel(
     _seekBarShown.value = false
   }
 
+  // Screen lock is permanently removed in Kang to prevent accidental lockout during one-hand use.
   fun lockControls() {
-    _areControlsLocked.value = true
+    _areControlsLocked.value = false
   }
 
   fun unlockControls() {

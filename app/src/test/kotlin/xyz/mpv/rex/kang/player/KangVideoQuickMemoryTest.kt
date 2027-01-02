@@ -125,4 +125,48 @@ class KangVideoQuickMemoryTest {
     assertEquals("01:25", formatQuickMemoryTime(84.6))
     assertEquals("1:02:05", formatQuickMemoryTime(3725.0))
   }
+
+  @Test
+  fun multiHighlightsEncodeDecodeDeduplicateAndCycleInOrder() {
+    val raw = linkedMapOf(
+      "kang-smb://1/Movies/Clip.mp4" to listOf(
+        KangQuickMemoryEntry(s = 120.0, d = 600.0),
+        KangQuickMemoryEntry(s = 30.0, d = 600.0),
+        KangQuickMemoryEntry(s = 31.2, d = 600.0), // within 2s dedup window -> merged
+        KangQuickMemoryEntry(s = 240.0, d = 600.0),
+      ),
+    )
+    val encoded = KangVideoQuickMemoryStore.encodeHighlights(raw)
+    val decoded = KangVideoQuickMemoryStore.decodeHighlights(encoded)
+    val list = decoded["kang-smb://1/Movies/Clip.mp4"]!!
+    assertEquals(3, list.size)
+    assertEquals(listOf(30.0, 120.0, 240.0), list.map { it.seconds })
+
+    // pickNextHighlight cycles forward from current position and wraps to first
+    assertEquals(0, KangVideoQuickMemoryStore.pickNextHighlight(list, 10.0)!!.first)
+    assertEquals(1, KangVideoQuickMemoryStore.pickNextHighlight(list, 30.5)!!.first)
+    assertEquals(2, KangVideoQuickMemoryStore.pickNextHighlight(list, 120.2)!!.first)
+    assertEquals(0, KangVideoQuickMemoryStore.pickNextHighlight(list, 250.0)!!.first)
+  }
+
+  @Test
+  fun abLoopNormalizesInvertedPointsAndClampsQuickWindow() {
+    val (lo, hi) = KangAbLoopController.normalizeRange(95.0, 40.0)
+    assertEquals(40.0, lo, 0.001)
+    assertEquals(95.0, hi, 0.001)
+
+    val (sameLo, sameHi) = KangAbLoopController.normalizeRange(50.0, 50.0)
+    assertEquals(50.0, sameLo, 0.001)
+    assertEquals(51.0, sameHi, 0.001)
+
+    // Near start -> clamped to 0..20
+    val (startLo, startHi) = KangAbLoopController.computeQuickWindow(5.0, 120.0, halfWindowSeconds = 15.0)
+    assertEquals(0.0, startLo, 0.001)
+    assertEquals(20.0, startHi, 0.001)
+
+    // Near end -> clamped to 100..120
+    val (endLo, endHi) = KangAbLoopController.computeQuickWindow(115.0, 120.0, halfWindowSeconds = 15.0)
+    assertEquals(100.0, endLo, 0.001)
+    assertEquals(120.0, endHi, 0.001)
+  }
 }

@@ -17,7 +17,7 @@ internal data class KangSettingsSection(val title: String, val summary: String, 
 
 internal val kangSettingsSections = listOf(
   KangSettingsSection("外观", "主题配色、浅色与深色模式、系统字体", AppearancePreferencesScreen),
-  KangSettingsSection("播放器", "画面比例、亮度、自动播放、续播和画中画", PlayerPreferencesScreen),
+  KangSettingsSection("播放器", "画面比例、亮度、自动播放与续播", PlayerPreferencesScreen),
   KangSettingsSection("控件布局", "按钮位置、进度条样式和三点菜单", PlayerControlsPreferencesScreen),
   KangSettingsSection("手势", "双击跳转、滑动调节和播放操作", GesturePreferencesScreen),
   KangSettingsSection("音频", "音频语言和音量行为", AudioPreferencesScreen),
@@ -37,6 +37,10 @@ internal fun kangSettingsSearch(query: String, resolveString: (Int) -> String): 
   val sections = kangSettingsSections.associateBy { it.route }
   val excluded = setOf(
     R.string.pref_appearance_language_title,
+    R.string.pref_player_orientation,
+    R.string.pref_player_auto_pip,
+    R.string.pref_auto_pip_title,
+    R.string.pref_player_pip_on_home,
     R.string.pref_player_gestures_swipe_to_subtitle_seek_title,
     R.string.pref_player_gestures_move_subtitle_by_dragging_title,
     R.string.pref_player_gestures_pinch_to_resize_subtitle_title,

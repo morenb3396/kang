@@ -205,11 +205,8 @@ object RecentlyPlayedScreen : Screen {
             } else null,
             onCancelSelection = { selectionManager.clear() },
             onSortClick = null, // No sorting in recently played
-            onSettingsClick = {
-              if (backStack.lastOrNull() == MainScreen) MainScreen.requestSettings()
-              else backStack.add(xyz.mpv.rex.kang.ui.KangSettingsRoute)
-            },
-            normalPlayClick = if (hidePlayFabShowInHeader && recentItems.isNotEmpty()) {
+            onSettingsClick = null,
+            normalPlayClick = if (recentItems.isNotEmpty()) {
               {
                 coroutineScope.launch {
                   val recentlyPlayedVideos = xyz.mpv.rex.utils.history.RecentlyPlayedOps.getRecentlyPlayed(limit = 1)
@@ -231,99 +228,6 @@ object RecentlyPlayedScreen : Screen {
             onDeleteClick = { deleteDialogOpen.value = true },
           )
         },
-      floatingActionButton = {
-        val navigationBarHeight = xyz.mpv.rex.ui.browser.LocalNavigationBarHeight.current
-        val miniPlayerStateManager = koinInject<xyz.mpv.rex.ui.browser.miniplayer.MiniPlayerStateManager>()
-        val miniPlayerState by miniPlayerStateManager.state.collectAsState()
-
-        if (!hidePlayFabShowInHeader && recentItems.isNotEmpty()) {
-          TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-            tooltip = { PlainTooltip { Text(stringResource(R.string.play_recently_played_or_first)) } },
-            state = rememberTooltipState(),
-          ) {
-            FloatingActionButtonMenu(
-              modifier = Modifier.padding(
-                bottom = navigationBarHeight + 8.dp
-              ),
-              expanded = isFabExpanded.value,
-              button = {
-                TooltipBox(
-                  positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                    if (isFabExpanded.value) TooltipAnchorPosition.Start else TooltipAnchorPosition.Above
-                  ),
-                  tooltip = { PlainTooltip { Text(stringResource(R.string.play_recently_played_or_first)) } },
-                  state = rememberTooltipState(),
-                ) {
-                  Box(
-                    modifier = Modifier.animateFloatingActionButton(
-                      visible = !selectionManager.isInSelectionMode && isFabVisible.value,
-                      alignment = Alignment.BottomEnd,
-                    )
-                  ) {
-                    ToggleFloatingActionButton(
-                      checked = isFabExpanded.value,
-                      onCheckedChange = { /* handled by overlay */ },
-                    ) {
-                      val imageVector by remember {
-                        derivedStateOf {
-                          if (checkedProgress > 0.5f) Icons.Filled.Close else Icons.Filled.PlayArrow
-                        }
-                      }
-                      Icon(
-                        painter = rememberVectorPainter(imageVector),
-                        contentDescription = null,
-                        modifier = Modifier.animateIcon({ checkedProgress }),
-                      )
-                    }
-                    Box(
-                      modifier = Modifier
-                        .matchParentSize()
-                        .pointerInput(Unit) {
-                          detectTapGestures(
-                            onTap = {
-                              if (isFabExpanded.value) {
-                                isFabExpanded.value = false
-                              } else {
-                                coroutineScope.launch {
-                                  val recentlyPlayedVideos =
-                                    xyz.mpv.rex.utils.history.RecentlyPlayedOps.getRecentlyPlayed(limit = 1)
-                                  val lastPlayed = recentlyPlayedVideos.firstOrNull()
-                                  if (lastPlayed != null) {
-                                    backStack.openRecentMedia(
-                                      lastPlayed.filePath,
-                                      context,
-                                      "recently_played_button"
-                                    )
-                                  } else {
-                                    android.widget.Toast.makeText(
-                                      context,
-                                      context.getString(R.string.no_recently_played_videos),
-                                      android.widget.Toast.LENGTH_SHORT
-                                    ).show()
-                                  }
-                                }
-                              }
-                            },
-                            onLongPress = {
-                              if (!isFabExpanded.value) isFabExpanded.value = true
-                            }
-                          )
-                        }
-                    )
-                  }
-                }
-              },
-            ) {
-              FloatingActionButtonMenuItem(
-                onClick = { isFabExpanded.value = false },
-                icon = { Icon(Icons.Filled.PlayArrow, contentDescription = null) },
-                text = { Text(text = stringResource(R.string.play_recently_played_or_first)) },
-              )
-            }
-          }
-        }
-      },
     ) { padding ->
       when {
         !enableRecentlyPlayed -> {

@@ -57,9 +57,32 @@ internal object KangThumbnailPriority {
   @Volatile
   private var topToken: Long = 0L
 
-  val imageDecodePool = PriorityPermitPool(permits = 5, activeTokenProvider = ::currentActiveToken)
-  val catalogCoverPool = PriorityPermitPool(permits = 5, activeTokenProvider = ::currentActiveToken)
-  val proxyThumbnailPool = PriorityPermitPool(permits = 3, activeTokenProvider = ::currentActiveToken)
+  val slowNetworkThrottle = KangSlowNetworkThrottle()
+
+  val imageDecodePool = PriorityPermitPool(
+    permits = 4,
+    activeTokenProvider = ::currentActiveToken,
+    maxPermitsProvider = { if (slowNetworkThrottle.isSlowNetwork) 2 else 4 },
+  )
+  val catalogCoverPool = PriorityPermitPool(
+    permits = 4,
+    activeTokenProvider = ::currentActiveToken,
+    maxPermitsProvider = { if (slowNetworkThrottle.isSlowNetwork) 2 else 4 },
+  )
+  val proxyThumbnailPool = PriorityPermitPool(
+    permits = 2,
+    activeTokenProvider = ::currentActiveToken,
+    maxPermitsProvider = { if (slowNetworkThrottle.isSlowNetwork) 1 else 2 },
+  )
+
+  fun recordProxyProbe(elapsedMs: Long, succeeded: Boolean) {
+    val changed = slowNetworkThrottle.recordProbe(elapsedMs, succeeded)
+    if (changed) {
+      proxyThumbnailPool.onLimitChanged()
+      imageDecodePool.onLimitChanged()
+      catalogCoverPool.onLimitChanged()
+    }
+  }
 
   fun allocateToken(): Long = nextToken.incrementAndGet()
 
@@ -218,14 +241,55 @@ internal fun rememberIsActiveThumbnailPage(): Boolean {
 }
 
 /**
+ * Automatically detects slow/high-RTT SMB links from thumbnail probe latency & failures so
+ * heavy video probes immediately drop to 1 serial worker (preventing bandwidth contention timeouts),
+ * and smoothly restore to 2 workers once fast LAN responses return.
+ */
+internal class KangSlowNetworkThrottle(
+  private val slowThresholdMs: Long = 1_200L,
+  private val fastThresholdMs: Long = 450L,
+  private val fastRecoveryStreak: Int = 3,
+) {
+  private val lock = Any()
+  @Volatile
+  var isSlowNetwork: Boolean = false
+    private set
+  private var consecutiveFastCount: Int = 0
+
+  /** Returns true if [isSlowNetwork] flipped state. */
+  fun recordProbe(elapsedMs: Long, succeeded: Boolean): Boolean = synchronized(lock) {
+    val before = isSlowNetwork
+    if (!succeeded || elapsedMs >= slowThresholdMs) {
+      consecutiveFastCount = 0
+      isSlowNetwork = true
+    } else if (elapsedMs <= fastThresholdMs) {
+      consecutiveFastCount++
+      if (consecutiveFastCount >= fastRecoveryStreak) {
+        isSlowNetwork = false
+      }
+    } else {
+      consecutiveFastCount = 0
+    }
+    before != isSlowNetwork
+  }
+
+  fun reset() = synchronized(lock) {
+    isSlowNetwork = false
+    consecutiveFastCount = 0
+  }
+}
+
+/**
  * Cancellation-safe permit pool that always schedules:
  * 1. Active page ahead of stale/background pages
  * 2. [ThumbnailTier.VISIBLE] ahead of [ThumbnailTier.PREFETCH]
- * 3. Newest visible waiters ahead of older ones within the same tier.
+ * 3. Newest visible waiters ahead of older ones within the same tier
+ * 4. Dynamically honors [maxPermitsProvider] so slow links drop cleanly to 1 serial worker.
  */
 internal class PriorityPermitPool(
   permits: Int,
   private val activeTokenProvider: () -> Long,
+  private val maxPermitsProvider: () -> Int = { permits },
 ) {
   private class Waiter(
     val pageToken: Long,
@@ -237,9 +301,30 @@ internal class PriorityPermitPool(
   )
 
   private val lock = Any()
-  private var availablePermits = permits.coerceAtLeast(1)
+  private val maxHardPermits = permits.coerceAtLeast(1)
+  private var inFlightPermits = 0
   private val seqGen = AtomicLong(0L)
   private val waiters = ArrayList<Waiter>()
+
+  private fun currentCap(): Int = maxPermitsProvider().coerceIn(1, maxHardPermits)
+
+  fun onLimitChanged() {
+    while (true) {
+      val next = synchronized(lock) {
+        if (inFlightPermits < currentCap() && waiters.isNotEmpty()) {
+          inFlightPermits++
+          popBestWaiterLocked()
+        } else {
+          null
+        }
+      } ?: return
+      if (next.cont.isActive) {
+        next.cont.resume(Unit)
+      } else if (next.released.compareAndSet(false, true)) {
+        release()
+      }
+    }
+  }
 
   suspend fun <T> withPermit(
     pageToken: Long,
@@ -282,11 +367,11 @@ internal class PriorityPermitPool(
       if (activeToken != 0L && pageToken != 0L && pageToken != activeToken) {
         throw CancellationException("Page $pageToken is not active (active=$activeToken)")
       }
-      // Only grant immediately if no higher-priority waiter is waiting ahead of a prefetch request.
-      val canTakeImmediately = availablePermits > 0 &&
+      // Only grant immediately if within current concurrency cap and no higher-priority waiter is ahead.
+      val canTakeImmediately = inFlightPermits < currentCap() &&
         (tier == ThumbnailTier.VISIBLE || waiters.none { it.tier == ThumbnailTier.VISIBLE })
       if (canTakeImmediately) {
-        availablePermits--
+        inFlightPermits++
         return AtomicBoolean(false)
       }
     }
@@ -299,10 +384,10 @@ internal class PriorityPermitPool(
           cont.cancel(CancellationException("Page $pageToken is not active (active=$activeToken)"))
           return@suspendCancellableCoroutine
         }
-        val canTake = availablePermits > 0 &&
+        val canTake = inFlightPermits < currentCap() &&
           (tier == ThumbnailTier.VISIBLE || waiters.none { it.tier == ThumbnailTier.VISIBLE })
         if (canTake) {
-          availablePermits--
+          inFlightPermits++
           waiter.granted = true
           true
         } else {
@@ -330,32 +415,37 @@ internal class PriorityPermitPool(
     return released
   }
 
+  private fun popBestWaiterLocked(): Waiter {
+    val activeToken = activeTokenProvider()
+    var bestIndex = 0
+    var best = waiters[0]
+    for (i in 1 until waiters.size) {
+      val candidate = waiters[i]
+      val candidateActive = activeToken != 0L && candidate.pageToken == activeToken
+      val bestActive = activeToken != 0L && best.pageToken == activeToken
+      val better = when {
+        candidateActive && !bestActive -> true
+        !candidateActive && bestActive -> false
+        candidate.tier.rank != best.tier.rank -> candidate.tier.rank < best.tier.rank
+        else -> candidate.seq > best.seq // Prefer newest visible item on same tier
+      }
+      if (better) {
+        bestIndex = i
+        best = candidate
+      }
+    }
+    return waiters.removeAt(bestIndex).also { it.granted = true }
+  }
+
   private fun release() {
     while (true) {
       val next: Waiter? = synchronized(lock) {
-        if (waiters.isEmpty()) {
-          availablePermits++
+        if (inFlightPermits > 0) inFlightPermits--
+        if (waiters.isEmpty() || inFlightPermits >= currentCap()) {
           null
         } else {
-          val activeToken = activeTokenProvider()
-          var bestIndex = 0
-          var best = waiters[0]
-          for (i in 1 until waiters.size) {
-            val candidate = waiters[i]
-            val candidateActive = activeToken != 0L && candidate.pageToken == activeToken
-            val bestActive = activeToken != 0L && best.pageToken == activeToken
-            val better = when {
-              candidateActive && !bestActive -> true
-              !candidateActive && bestActive -> false
-              candidate.tier.rank != best.tier.rank -> candidate.tier.rank < best.tier.rank
-              else -> candidate.seq > best.seq // Prefer newest visible item on same tier
-            }
-            if (better) {
-              bestIndex = i
-              best = candidate
-            }
-          }
-          waiters.removeAt(bestIndex).also { it.granted = true }
+          inFlightPermits++
+          popBestWaiterLocked()
         }
       }
       if (next == null) return

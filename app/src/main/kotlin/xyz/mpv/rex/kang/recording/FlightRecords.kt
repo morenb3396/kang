@@ -64,6 +64,10 @@ interface FlightRecordDao {
   @Query("SELECT * FROM flight_records WHERE id = :id")
   fun observeDetails(id: String): Flow<FlightRecordDetails?>
 
+  @Transaction
+  @Query("SELECT * FROM flight_records ORDER BY finishedAt DESC, id DESC")
+  suspend fun getAllDetails(): List<FlightRecordDetails>
+
   @Insert(onConflict = OnConflictStrategy.IGNORE)
   suspend fun insertRecord(record: FlightRecord)
 

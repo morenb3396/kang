@@ -126,6 +126,7 @@ fun KangSettingsScreen(onBack: (() -> Unit)? = null) {
   val enabled by privacy.enabled.collectAsState()
   val biometric by privacy.biometricLock.collectAsState()
   val keepHistory by privacy.keepHistory.collectAsState()
+  val volumeDownBossKey by privacy.volumeDownBossKey.collectAsState()
   val notificationPermissionLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.RequestPermission(),
   ) { granted ->
@@ -229,6 +230,9 @@ fun KangSettingsScreen(onBack: (() -> Unit)? = null) {
       )
     }
     SettingsCard(Icons.Default.Lock, "隐私保护") {
+      SettingSwitch("音量上下同按老板键", "任意界面同时按下音量加和音量减（或按住其一再点另一键），0ms 静音+暂停+黑屏并直接退回桌面", volumeDownBossKey) {
+        privacy.volumeDownBossKey.set(it)
+      }
       SettingSwitch("退到后台自动黑屏", "划到后台或最近任务时立即切换为纯黑「隐私保护」屏，不影响正常截屏", enabled) { privacy.enabled.set(it) }
       SettingSwitch("生物识别锁", "每次重新进入 kang 时验证设备身份", biometric) { wantEnable ->
         if (wantEnable) {

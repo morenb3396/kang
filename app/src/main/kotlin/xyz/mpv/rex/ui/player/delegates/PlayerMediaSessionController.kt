@@ -107,13 +107,11 @@ class PlayerMediaSessionController(
   }
 
   /**
-   * Updates MediaSession metadata (title, duration, etc.).
-   *
-   * @param title The media title
-   * @param durationMs The media duration in milliseconds
+   * Updates MediaSession metadata with strictly privacy-safe placeholder title so the Android
+   * lockscreen, notification shade, and Bluetooth displays never expose media filenames.
    */
   fun updateMetadata(
-    title: String,
+    @Suppress("UNUSED_PARAMETER") title: String,
     durationMs: Long,
   ) {
     if (!mediaSessionInitialized) return
@@ -121,11 +119,27 @@ class PlayerMediaSessionController(
       val metadata =
         MediaMetadata
           .Builder()
-          .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+          .putString(MediaMetadata.METADATA_KEY_TITLE, "Kang")
           .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
           .build()
       mediaSession.setMetadata(metadata)
     }.onFailure { e -> Log.e(TAG, "Error updating metadata", e) }
+  }
+
+  /**
+   * Immediately hides system/lockscreen media cards (called on Boss Key emergency stop).
+   */
+  fun suspendForPrivacy() {
+    if (!mediaSessionInitialized) return
+    runCatching {
+      mediaSession.setPlaybackState(
+        playbackStateBuilder
+          .setState(PlaybackState.STATE_STOPPED, 0L, 0f)
+          .build(),
+      )
+      mediaSession.setMetadata(null)
+      mediaSession.isActive = false
+    }.onFailure { e -> Log.e(TAG, "Error suspending MediaSession for privacy", e) }
   }
 
   /**

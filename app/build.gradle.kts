@@ -17,8 +17,8 @@ android {
     applicationId = "com.kang.player"
     minSdk = 26
     targetSdk = 36
-    versionCode = 257
-    versionName = "2.8.0"
+    versionCode = 258
+    versionName = "2.8.1"
 
     vectorDrawables {
       useSupportLibrary = true

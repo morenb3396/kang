@@ -112,6 +112,8 @@ class MainActivity : FragmentActivity() {
   private val networkRepository by inject<NetworkRepository>()
   private val miniPlayerStateManager by inject<MiniPlayerStateManager>()
   private val privacyPreferences by inject<PrivacyPreferences>()
+  private val flightRecording by inject<xyz.mpv.rex.kang.recording.FlightRecording>()
+  private val bossKeyDetector = xyz.mpv.rex.kang.player.KangBossKeyDetector()
   private val privacyCurtain by lazy(LazyThreadSafetyMode.NONE) {
     xyz.mpv.rex.kang.ui.KangPrivacyCurtain(this)
   }
@@ -328,7 +330,7 @@ class MainActivity : FragmentActivity() {
   }
 
   private fun applyPrivacyWindowFlags(enabled: Boolean) {
-    privacyCurtain.prepareWindowForRecentsPrivacy()
+    privacyCurtain.prepareWindowForRecentsPrivacy(enabled)
     if (!enabled) {
       privacyCurtain.hide()
     }
@@ -336,6 +338,7 @@ class MainActivity : FragmentActivity() {
 
   override fun onResume() {
     super.onResume()
+    privacyCurtain.syncRecentsPrivacyPolicy(privacyPreferences.enabled.get())
     privacyCurtain.hide()
     schedulePrivacyAuthIfNeeded()
   }
@@ -378,6 +381,35 @@ class MainActivity : FragmentActivity() {
   override fun onStop() {
     cancelPendingPrivacyAuth()
     super.onStop()
+  }
+
+  override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+    if (privacyPreferences.volumeDownBossKey.get()) {
+      when (event.action) {
+        android.view.KeyEvent.ACTION_DOWN -> {
+          if (bossKeyDetector.onKeyDown(event.keyCode, event.repeatCount)) {
+            xyz.mpv.rex.kang.player.KangAudioSafety.executeEmergencyBossKey(
+              activity = this,
+              onImmediatePauseAndMute = {
+                runCatching {
+                  `is`.xyz.mpv.MPVLib.setPropertyBoolean("mute", true)
+                  `is`.xyz.mpv.MPVLib.setPropertyBoolean("pause", true)
+                }
+                flightRecording.pauseActiveSession()
+              },
+              onShowPrivacyCurtain = {
+                privacyCurtain.show()
+              },
+            )
+            return true
+          }
+        }
+        android.view.KeyEvent.ACTION_UP -> {
+          bossKeyDetector.onKeyUp(event.keyCode)
+        }
+      }
+    }
+    return super.dispatchKeyEvent(event)
   }
 
   private fun cancelPendingPrivacyAuth() {

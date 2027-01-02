@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -141,17 +143,11 @@ fun TopPlayerControlsPortrait(
 fun TopRightPlayerControlsPortrait(
   onOpenSheet: (Sheets) -> Unit,
 ) {
+  // Minimal portrait top-right: info-only SMB rate pill. All interactive actions moved to thumb-zone bottom bar.
   ControlsGroup(
     shape = RoundedCornerShape(16.dp),
   ) {
     SmbReadRate()
-    xyz.mpv.rex.kang.player.PlayerQuickMemoryButton(buttonSize = 38.dp)
-    SmbFavoriteButton(buttonSize = 38.dp)
-    ControlsButton(
-      icon = Icons.Default.MoreVert,
-      onClick = { onOpenSheet(Sheets.More) },
-      modifier = Modifier.size(38.dp),
-    )
   }
 }
 
@@ -177,6 +173,12 @@ fun BottomPlayerControlsPortrait(
   val scrollState = rememberScrollState()
   val clickEvent = LocalPlayerButtonsClickEvent.current
   val spacing = MaterialTheme.spacing
+  val hasPlaylist = viewModel.hasPlaylistSupport()
+  val canPrev = hasPlaylist && viewModel.hasPrevious()
+  val canNext = hasPlaylist && viewModel.hasNext()
+  val filteredButtons = remember(buttons) {
+    buttons.filter { it != PlayerButton.LOCK_CONTROLS && it != PlayerButton.MORE_OPTIONS }
+  }
 
   androidx.compose.runtime.LaunchedEffect(scrollState.isScrollInProgress) {
     if (scrollState.isScrollInProgress) {
@@ -187,47 +189,85 @@ fun BottomPlayerControlsPortrait(
     }
   }
 
-  if (buttons.isNotEmpty()) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(bottom = bottomPadding)
-        .height(48.dp)
-        .horizontalScroll(scrollState),
-      horizontalArrangement = Arrangement.Start,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      // Start padding
-      Spacer(modifier = Modifier.width(spacing.medium))
+  // One-handed thumb-zone Liquid Glass dock: prev/next, multi-highlight, A-B loop, favorite, user tools & More.
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(bottom = bottomPadding)
+      .height(50.dp)
+      .horizontalScroll(scrollState),
+    horizontalArrangement = Arrangement.Start,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Spacer(modifier = Modifier.width(spacing.medium))
 
-      ControlsGroup(
-        shape = RoundedCornerShape(16.dp),
-      ) {
-        buttons.forEach { button ->
-          RenderPlayerButton(
-            button = button,
-            chapters = chapters,
-            currentChapter = currentChapter,
-            isPortrait = true,
-            isSpeedNonOne = isSpeedNonOne,
-            currentZoom = currentZoom,
-            aspect = aspect,
-            mediaTitle = mediaTitle,
-            hideBackground = hideBackground,
-            onBackPress = onBackPress,
-            onOpenSheet = onOpenSheet,
-            onOpenPanel = onOpenPanel,
-            viewModel = viewModel,
-            activity = activity,
-            decoder = decoder,
-            playbackSpeed = playbackSpeed,
-            buttonSize = 38.dp,
-          )
-        }
+    ControlsGroup(
+      shape = RoundedCornerShape(18.dp),
+    ) {
+      if (hasPlaylist) {
+        ControlsButton(
+          icon = Icons.Default.SkipPrevious,
+          onClick = {
+            if (canPrev) {
+              clickEvent()
+              viewModel.playPrevious()
+            }
+          },
+          color = if (canPrev) null else Color.White.copy(alpha = 0.32f),
+          modifier = Modifier.size(40.dp),
+        )
+        ControlsButton(
+          icon = Icons.Default.SkipNext,
+          onClick = {
+            if (canNext) {
+              clickEvent()
+              viewModel.playNext()
+            }
+          },
+          color = if (canNext) null else Color.White.copy(alpha = 0.32f),
+          modifier = Modifier.size(40.dp),
+        )
       }
 
-      // End padding
-      Spacer(modifier = Modifier.width(spacing.medium))
+      xyz.mpv.rex.kang.player.PlayerQuickMemoryButton(
+        buttonSize = 40.dp,
+        onSeekToExact = { seconds -> viewModel.seekToExact(seconds) },
+      )
+      xyz.mpv.rex.kang.player.PlayerAbLoopButton(buttonSize = 40.dp)
+      SmbFavoriteButton(buttonSize = 40.dp)
+
+      filteredButtons.forEach { button ->
+        RenderPlayerButton(
+          button = button,
+          chapters = chapters,
+          currentChapter = currentChapter,
+          isPortrait = true,
+          isSpeedNonOne = isSpeedNonOne,
+          currentZoom = currentZoom,
+          aspect = aspect,
+          mediaTitle = mediaTitle,
+          hideBackground = hideBackground,
+          onBackPress = onBackPress,
+          onOpenSheet = onOpenSheet,
+          onOpenPanel = onOpenPanel,
+          viewModel = viewModel,
+          activity = activity,
+          decoder = decoder,
+          playbackSpeed = playbackSpeed,
+          buttonSize = 40.dp,
+        )
+      }
+
+      ControlsButton(
+        icon = Icons.Default.MoreVert,
+        onClick = {
+          clickEvent()
+          onOpenSheet(Sheets.More)
+        },
+        modifier = Modifier.size(40.dp),
+      )
     }
+
+    Spacer(modifier = Modifier.width(spacing.medium))
   }
 }
